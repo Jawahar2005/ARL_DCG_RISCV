@@ -1,0 +1,6032 @@
+
+========================================
+FILE: rtl/common/retirement_interface.sv
+========================================
+
+module retirement_interface (
+
+    input logic clk,
+    input logic rst_n,
+
+    // Execution-stage qualification
+    input logic ex_valid,
+    input logic ex_commit,
+    input logic ex_fault,
+
+    // Instruction information
+    input logic [31:0] ex_pc,
+    input logic [31:0] ex_instruction,
+
+    // Control-flow information
+    input logic ex_redirect_valid,
+    input logic [31:0] ex_redirect_pc,
+
+    // Architectural writeback
+    input logic ex_reg_write,
+    input logic [4:0] ex_rd_addr,
+    input logic [31:0] ex_wb_data,
+
+    // Memory transaction information
+    input logic ex_mem_read,
+    input logic ex_mem_write,
+    input logic [1:0] ex_mem_size,
+
+    input logic [31:0] ex_mem_addr,
+    input logic [31:0] ex_mem_rdata,
+    input logic [31:0] ex_mem_wdata,
+
+    // Retirement outputs
+    output logic retire_valid,
+    output logic [63:0] retire_order,
+
+    output logic [31:0] retire_pc,
+    output logic [31:0] retire_instr,
+    output logic [31:0] retire_next_pc,
+
+    output logic retire_reg_write,
+    output logic [4:0] retire_rd,
+    output logic [31:0] retire_rd_data,
+
+    output logic retire_mem_read,
+    output logic retire_mem_write,
+
+    output logic [31:0] retire_mem_addr,
+    output logic [31:0] retire_mem_rdata,
+    output logic [31:0] retire_mem_wdata,
+
+    output logic [3:0] retire_mem_rmask,
+    output logic [3:0] retire_mem_wmask,
+
+    output logic [63:0] instruction_count
+
+);
+
+    logic [3:0] byte_mask;
+    logic [31:0] data_mask;
+    logic [4:0] byte_shift;
+
+    // =====================================
+    // 1. RETIREMENT QUALIFICATION
+    // =====================================
+
+    assign retire_valid =
+
+        rst_n &&
+        ex_valid &&
+        ex_commit &&
+        !ex_fault;
+
+    // =====================================
+    // 2. INSTRUCTION ORDER COUNTER
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+
+            instruction_count <= 64'd0;
+
+        else if (retire_valid)
+
+            instruction_count <=
+                instruction_count + 64'd1;
+
+    end
+
+    assign retire_order = instruction_count;
+
+    // =====================================
+    // 3. MEMORY BYTE MASK GENERATION
+    // =====================================
+
+    always_comb begin
+
+        byte_mask = 4'b0000;
+        data_mask = 32'd0;
+
+        byte_shift = {ex_mem_addr[1:0], 3'b000};
+
+        case (ex_mem_size)
+
+            2'd0: begin
+
+                byte_mask =
+                    4'b0001 << ex_mem_addr[1:0];
+
+                data_mask = 32'h000000FF;
+
+            end
+
+            2'd1: begin
+
+                byte_mask =
+                    4'b0011 << ex_mem_addr[1:0];
+
+                data_mask = 32'h0000FFFF;
+
+            end
+
+            2'd2: begin
+
+                byte_mask = 4'b1111;
+
+                data_mask = 32'hFFFFFFFF;
+
+            end
+
+            default: begin
+
+                byte_mask = 4'b0000;
+                data_mask = 32'd0;
+
+            end
+
+        endcase
+
+    end
+
+    // =====================================
+    // 4. ARCHITECTURAL RETIREMENT RECORD
+    // =====================================
+
+    always_comb begin
+
+        // Deterministic inactive outputs
+
+        retire_pc      = 32'd0;
+        retire_instr   = 32'd0;
+        retire_next_pc = 32'd0;
+
+        retire_reg_write = 1'b0;
+        retire_rd        = 5'd0;
+        retire_rd_data   = 32'd0;
+
+        retire_mem_read  = 1'b0;
+        retire_mem_write = 1'b0;
+
+        retire_mem_addr  = 32'd0;
+        retire_mem_rdata = 32'd0;
+        retire_mem_wdata = 32'd0;
+
+        retire_mem_rmask = 4'b0000;
+        retire_mem_wmask = 4'b0000;
+
+        if (retire_valid) begin
+
+            // Instruction identity
+
+            retire_pc    = ex_pc;
+            retire_instr = ex_instruction;
+
+            // Architectural next PC
+
+            retire_next_pc =
+
+                ex_redirect_valid ?
+
+                ex_redirect_pc :
+
+                ex_pc + 32'd4;
+
+            // Architectural register write
+
+            if (ex_reg_write &&
+                ex_rd_addr != 5'd0) begin
+
+                retire_reg_write = 1'b1;
+
+                retire_rd = ex_rd_addr;
+
+                retire_rd_data = ex_wb_data;
+
+            end
+
+            // Load transaction
+
+            if (ex_mem_read) begin
+
+                retire_mem_read = 1'b1;
+
+                retire_mem_addr =
+
+                    {ex_mem_addr[31:2], 2'b00};
+
+                retire_mem_rmask = byte_mask;
+
+                retire_mem_rdata =
+
+                    (ex_mem_rdata & data_mask)
+                    << byte_shift;
+
+            end
+
+            // Store transaction
+
+            if (ex_mem_write) begin
+
+                retire_mem_write = 1'b1;
+
+                retire_mem_addr =
+
+                    {ex_mem_addr[31:2], 2'b00};
+
+                retire_mem_wmask = byte_mask;
+
+                retire_mem_wdata =
+
+                    (ex_mem_wdata & data_mask)
+                    << byte_shift;
+
+            end
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/common/riscv_pkg.sv
+========================================
+
+package riscv_pkg;
+
+    // =========================================
+    // Processor configuration
+    // =========================================
+
+    parameter int XLEN     = 32;
+    parameter int ILEN     = 32;
+    parameter int NUM_REGS = 32;
+    parameter int REG_ADDR_WIDTH = 5;
+
+    parameter logic [31:0] RESET_PC = 32'h00000000;
+
+    // =========================================
+    // RV32I instruction opcodes
+    // =========================================
+
+    localparam logic [6:0]
+        OPCODE_RTYPE  = 7'b0110011,
+        OPCODE_ITYPE  = 7'b0010011,
+        OPCODE_LOAD   = 7'b0000011,
+        OPCODE_STORE  = 7'b0100011,
+        OPCODE_BRANCH = 7'b1100011,
+        OPCODE_LUI    = 7'b0110111,
+        OPCODE_AUIPC  = 7'b0010111,
+        OPCODE_JAL    = 7'b1101111,
+        OPCODE_JALR   = 7'b1100111;
+
+    // =========================================
+    // ALU operation encoding
+    // =========================================
+
+    typedef enum logic [3:0] {
+
+        ALU_ADD    = 4'h0,
+        ALU_SUB    = 4'h1,
+        ALU_AND    = 4'h2,
+        ALU_OR     = 4'h3,
+        ALU_XOR    = 4'h4,
+        ALU_SLL    = 4'h5,
+        ALU_SRL    = 4'h6,
+        ALU_SRA    = 4'h7,
+        ALU_SLT    = 4'h8,
+        ALU_SLTU   = 4'h9,
+        ALU_PASS_B = 4'hA
+
+    } alu_op_t;
+
+    // =========================================
+    // Immediate types
+    // =========================================
+
+    typedef enum logic [2:0] {
+
+        IMM_I = 3'd0,
+        IMM_S = 3'd1,
+        IMM_B = 3'd2,
+        IMM_U = 3'd3,
+        IMM_J = 3'd4
+
+    } imm_type_t;
+
+    // =========================================
+    // Write-back source selection
+    // =========================================
+
+    typedef enum logic [1:0] {
+
+        WB_ALU = 2'd0,
+        WB_MEM = 2'd1,
+        WB_PC4 = 2'd2,
+        WB_IMM = 2'd3
+
+    } wb_sel_t;
+
+    // =========================================
+    // ALU operand A selection
+    // =========================================
+
+    typedef enum logic [1:0] {
+
+        SRC_A_RS1  = 2'd0,
+        SRC_A_PC   = 2'd1,
+        SRC_A_ZERO = 2'd2
+
+    } src_a_sel_t;
+
+    // =========================================
+    // ALU operand B selection
+    // =========================================
+
+    typedef enum logic {
+
+        SRC_B_RS2 = 1'b0,
+        SRC_B_IMM = 1'b1
+
+    } src_b_sel_t;
+
+    // =========================================
+    // Memory access size
+    // =========================================
+
+    typedef enum logic [1:0] {
+
+        MEM_BYTE = 2'd0,
+        MEM_HALF = 2'd1,
+        MEM_WORD = 2'd2
+
+    } mem_size_t;
+
+    // =========================================
+    // Main processor control signals
+    // =========================================
+
+    typedef struct packed {
+
+        logic       reg_write;
+        logic       mem_read;
+        logic       mem_write;
+        logic       branch;
+        logic       jump;
+        logic       jalr;
+        logic       illegal;
+        logic       load_unsigned;
+
+        alu_op_t    alu_op;
+        imm_type_t  imm_type;
+        wb_sel_t    wb_sel;
+        src_a_sel_t src_a_sel;
+        src_b_sel_t src_b_sel;
+        mem_size_t  mem_size;
+
+    } control_t;
+
+    // =========================================
+    // Proposed ARL-DCG resource requirements
+    // =========================================
+
+    typedef struct packed {
+
+        logic rs1_required;
+        logic rs2_required;
+        logic imm_required;
+        logic pc_required;
+        logic rd_required;
+        logic alu_required;
+        logic store_data_required;
+        logic branch_required;
+        logic mem_required;
+
+    } resource_mask_t;
+
+    // =========================================
+    // Standard RISC-V NOP instruction
+    // ADDI x0, x0, 0
+    // =========================================
+
+    localparam logic [31:0] NOP_INSTR =
+        32'h00000013;
+
+endpackage
+
+
+
+========================================
+FILE: rtl/control/alu_control.sv
+========================================
+
+module alu_control (
+
+    input  logic [6:0] opcode,
+    input  logic [2:0] funct3,
+    input  logic [6:0] funct7,
+
+    output logic [3:0] alu_ctrl,
+    output logic       illegal
+);
+
+    // ALU operation encodings
+
+    localparam ALU_ADD    = 4'h0,
+               ALU_SUB    = 4'h1,
+               ALU_AND    = 4'h2,
+               ALU_OR     = 4'h3,
+               ALU_XOR    = 4'h4,
+               ALU_SLL    = 4'h5,
+               ALU_SRL    = 4'h6,
+               ALU_SRA    = 4'h7,
+               ALU_SLT    = 4'h8,
+               ALU_SLTU   = 4'h9,
+               ALU_PASS_B = 4'hA;
+
+    always_comb begin
+
+        // Default assignments
+        alu_ctrl = ALU_ADD;
+        illegal  = 1'b0;
+
+        case (opcode)
+
+            // R-type instructions
+
+            7'b0110011: begin
+
+                case ({funct7, funct3})
+
+                    10'b0000000_000:
+                        alu_ctrl = ALU_ADD;
+
+                    10'b0100000_000:
+                        alu_ctrl = ALU_SUB;
+
+                    10'b0000000_111:
+                        alu_ctrl = ALU_AND;
+
+                    10'b0000000_110:
+                        alu_ctrl = ALU_OR;
+
+                    10'b0000000_100:
+                        alu_ctrl = ALU_XOR;
+
+                    10'b0000000_001:
+                        alu_ctrl = ALU_SLL;
+
+                    10'b0000000_101:
+                        alu_ctrl = ALU_SRL;
+
+                    10'b0100000_101:
+                        alu_ctrl = ALU_SRA;
+
+                    10'b0000000_010:
+                        alu_ctrl = ALU_SLT;
+
+                    10'b0000000_011:
+                        alu_ctrl = ALU_SLTU;
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // I-type arithmetic instructions
+
+            7'b0010011: begin
+
+                case (funct3)
+
+                    3'b000: alu_ctrl = ALU_ADD;
+
+                    3'b111: alu_ctrl = ALU_AND;
+
+                    3'b110: alu_ctrl = ALU_OR;
+
+                    3'b100: alu_ctrl = ALU_XOR;
+
+                    3'b010: alu_ctrl = ALU_SLT;
+
+                    3'b011: alu_ctrl = ALU_SLTU;
+
+                    // SLLI
+                    3'b001: begin
+
+                        if (funct7 == 7'b0000000)
+                            alu_ctrl = ALU_SLL;
+                        else
+                            illegal = 1'b1;
+
+                    end
+
+                    // SRLI and SRAI
+                    3'b101: begin
+
+                        case (funct7)
+
+                            7'b0000000:
+                                alu_ctrl = ALU_SRL;
+
+                            7'b0100000:
+                                alu_ctrl = ALU_SRA;
+
+                            default:
+                                illegal = 1'b1;
+
+                        endcase
+
+                    end
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // Load instructions
+            7'b0000011: begin
+
+                alu_ctrl = ALU_ADD;
+
+                case (funct3)
+
+                    3'b000,  // LB
+                    3'b001,  // LH
+                    3'b010,  // LW
+                    3'b100,  // LBU
+                    3'b101:  // LHU
+                        illegal = 1'b0;
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // Store instructions
+            7'b0100011: begin
+
+                alu_ctrl = ALU_ADD;
+
+                case (funct3)
+
+                    3'b000,  // SB
+                    3'b001,  // SH
+                    3'b010:  // SW
+                        illegal = 1'b0;
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // Branch instructions
+            7'b1100011: begin
+
+                // Branch comparison is performed
+                // by a separate branch unit.
+
+                alu_ctrl = ALU_SUB;
+
+                case (funct3)
+
+                    3'b000,  // BEQ
+                    3'b001,  // BNE
+                    3'b100,  // BLT
+                    3'b101,  // BGE
+                    3'b110,  // BLTU
+                    3'b111:  // BGEU
+                        illegal = 1'b0;
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // LUI
+            7'b0110111:
+                alu_ctrl = ALU_PASS_B;
+
+            // AUIPC
+            7'b0010111:
+                alu_ctrl = ALU_ADD;
+
+            // JAL
+            7'b1101111:
+                alu_ctrl = ALU_ADD;
+
+            // JALR
+            7'b1100111: begin
+
+                alu_ctrl = ALU_ADD;
+
+                if (funct3 != 3'b000)
+                    illegal = 1'b1;
+
+            end
+
+            // Unsupported instruction
+
+            default: begin
+
+                alu_ctrl = ALU_ADD;
+                illegal  = 1'b1;
+
+            end
+
+        endcase
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/control/control_unit.sv
+========================================
+
+module control_unit (
+
+    input  logic [6:0] opcode,
+    input  logic [2:0] funct3,
+    input  logic       alu_illegal,
+
+    output logic       reg_write,
+    output logic       mem_read,
+    output logic       mem_write,
+
+    output logic       branch,
+    output logic       jump,
+    output logic       jalr,
+
+    output logic [2:0] imm_sel,
+    output logic [1:0] src_a_sel,
+    output logic       src_b_sel,
+    output logic [1:0] wb_sel,
+
+    output logic [1:0] mem_size,
+    output logic       load_unsigned,
+
+    output logic       illegal
+);
+
+    // Opcode definitions
+    localparam OP_RTYPE  = 7'b0110011,
+               OP_ITYPE  = 7'b0010011,
+               OP_LOAD   = 7'b0000011,
+               OP_STORE  = 7'b0100011,
+               OP_BRANCH = 7'b1100011,
+               OP_LUI    = 7'b0110111,
+               OP_AUIPC  = 7'b0010111,
+               OP_JAL    = 7'b1101111,
+               OP_JALR   = 7'b1100111;
+
+    // Immediate selection
+    localparam IMM_I = 3'd0,
+               IMM_S = 3'd1,
+               IMM_B = 3'd2,
+               IMM_U = 3'd3,
+               IMM_J = 3'd4;
+
+    // ALU source A
+    localparam SRC_A_RS1  = 2'd0,
+               SRC_A_PC   = 2'd1,
+               SRC_A_ZERO = 2'd2;
+
+    // ALU source B
+    localparam SRC_B_RS2 = 1'b0,
+               SRC_B_IMM = 1'b1;
+
+    // Writeback selection
+    localparam WB_ALU = 2'd0,
+               WB_MEM = 2'd1,
+               WB_PC4 = 2'd2,
+               WB_IMM = 2'd3;
+
+    // Memory access size
+    localparam MEM_BYTE = 2'd0,
+               MEM_HALF = 2'd1,
+               MEM_WORD = 2'd2;
+
+    always_comb begin
+
+        // Default control values
+        reg_write     = 1'b0;
+        mem_read      = 1'b0;
+        mem_write     = 1'b0;
+
+        branch        = 1'b0;
+        jump          = 1'b0;
+        jalr          = 1'b0;
+
+        imm_sel       = IMM_I;
+        src_a_sel     = SRC_A_RS1;
+        src_b_sel     = SRC_B_RS2;
+        wb_sel        = WB_ALU;
+
+        mem_size      = MEM_WORD;
+        load_unsigned = 1'b0;
+
+        illegal       = 1'b0;
+
+        case (opcode)
+
+            // R-type arithmetic
+            OP_RTYPE: begin
+
+                reg_write = 1'b1;
+                src_a_sel = SRC_A_RS1;
+                src_b_sel = SRC_B_RS2;
+                wb_sel    = WB_ALU;
+
+            end
+
+            // I-type arithmetic
+            OP_ITYPE: begin
+
+                reg_write = 1'b1;
+                imm_sel   = IMM_I;
+                src_a_sel = SRC_A_RS1;
+                src_b_sel = SRC_B_IMM;
+                wb_sel    = WB_ALU;
+
+            end
+
+            // Load instructions
+            OP_LOAD: begin
+
+                reg_write = 1'b1;
+                mem_read  = 1'b1;
+
+                imm_sel   = IMM_I;
+                src_a_sel = SRC_A_RS1;
+                src_b_sel = SRC_B_IMM;
+                wb_sel    = WB_MEM;
+
+                case (funct3)
+
+                    3'b000: begin // LB
+                        mem_size = MEM_BYTE;
+                    end
+
+                    3'b001: begin // LH
+                        mem_size = MEM_HALF;
+                    end
+
+                    3'b010: begin // LW
+                        mem_size = MEM_WORD;
+                    end
+
+                    3'b100: begin // LBU
+                        mem_size      = MEM_BYTE;
+                        load_unsigned = 1'b1;
+                    end
+
+                    3'b101: begin // LHU
+                        mem_size      = MEM_HALF;
+                        load_unsigned = 1'b1;
+                    end
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // Store instructions
+            OP_STORE: begin
+
+                mem_write = 1'b1;
+
+                imm_sel   = IMM_S;
+                src_a_sel = SRC_A_RS1;
+                src_b_sel = SRC_B_IMM;
+
+                case (funct3)
+
+                    3'b000: mem_size = MEM_BYTE; // SB
+                    3'b001: mem_size = MEM_HALF; // SH
+                    3'b010: mem_size = MEM_WORD; // SW
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // Conditional branches
+            OP_BRANCH: begin
+
+                branch    = 1'b1;
+
+                imm_sel   = IMM_B;
+                src_a_sel = SRC_A_RS1;
+                src_b_sel = SRC_B_RS2;
+
+                case (funct3)
+
+                    3'b000, // BEQ
+                    3'b001, // BNE
+                    3'b100, // BLT
+                    3'b101, // BGE
+                    3'b110, // BLTU
+                    3'b111: // BGEU
+                        illegal = 1'b0;
+
+                    default:
+                        illegal = 1'b1;
+
+                endcase
+
+            end
+
+            // Load upper immediate
+            OP_LUI: begin
+
+                reg_write = 1'b1;
+
+                imm_sel   = IMM_U;
+                src_a_sel = SRC_A_ZERO;
+                src_b_sel = SRC_B_IMM;
+                wb_sel    = WB_IMM;
+
+            end
+
+            // Add upper immediate to PC
+            OP_AUIPC: begin
+
+                reg_write = 1'b1;
+
+                imm_sel   = IMM_U;
+                src_a_sel = SRC_A_PC;
+                src_b_sel = SRC_B_IMM;
+                wb_sel    = WB_ALU;
+
+            end
+
+            // Jump and link
+            OP_JAL: begin
+
+                reg_write = 1'b1;
+                jump      = 1'b1;
+
+                imm_sel   = IMM_J;
+                src_a_sel = SRC_A_PC;
+                src_b_sel = SRC_B_IMM;
+                wb_sel    = WB_PC4;
+
+            end
+
+            // Jump and link register
+            OP_JALR: begin
+
+                reg_write = 1'b1;
+                jump      = 1'b1;
+                jalr      = 1'b1;
+
+                imm_sel   = IMM_I;
+                src_a_sel = SRC_A_RS1;
+                src_b_sel = SRC_B_IMM;
+                wb_sel    = WB_PC4;
+
+                if (funct3 != 3'b000)
+                    illegal = 1'b1;
+
+            end
+
+            // Unsupported opcode
+            default: begin
+
+                illegal = 1'b1;
+
+            end
+
+        endcase
+
+        // Combine instruction legality checks
+        illegal = illegal | alu_illegal;
+
+        // Prevent architectural side effects
+        // for unsupported instructions
+        if (illegal) begin
+
+            reg_write     = 1'b0;
+            mem_read      = 1'b0;
+            mem_write     = 1'b0;
+
+            branch        = 1'b0;
+            jump          = 1'b0;
+            jalr          = 1'b0;
+
+            imm_sel       = IMM_I;
+            src_a_sel     = SRC_A_RS1;
+            src_b_sel     = SRC_B_RS2;
+            wb_sel        = WB_ALU;
+
+            mem_size      = MEM_WORD;
+            load_unsigned = 1'b0;
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/control/control_unit_tb.sv
+========================================
+
+`timescale 1ns/1ps
+
+module control_unit_tb;
+
+    logic [6:0] opcode;
+    logic [2:0] funct3;
+    logic [6:0] funct7;
+
+    logic [3:0] alu_ctrl;
+    logic       alu_illegal;
+
+    logic reg_write;
+    logic mem_read;
+    logic mem_write;
+
+    logic branch;
+    logic jump;
+    logic jalr;
+
+    logic [2:0] imm_sel;
+    logic [1:0] src_a_sel;
+    logic       src_b_sel;
+    logic [1:0] wb_sel;
+
+    logic [1:0] mem_size;
+    logic       load_unsigned;
+    logic       illegal;
+
+    int pass_count = 0;
+    int fail_count = 0;
+
+    // ALU Control integration
+    alu_control alu_ctrl_dut (
+
+        .opcode   (opcode),
+        .funct3   (funct3),
+        .funct7   (funct7),
+        .alu_ctrl (alu_ctrl),
+        .illegal  (alu_illegal)
+
+    );
+
+    // Main Control Unit
+    control_unit dut (
+
+        .opcode        (opcode),
+        .funct3        (funct3),
+        .alu_illegal   (alu_illegal),
+
+        .reg_write     (reg_write),
+        .mem_read      (mem_read),
+        .mem_write     (mem_write),
+
+        .branch        (branch),
+        .jump          (jump),
+        .jalr          (jalr),
+
+        .imm_sel       (imm_sel),
+        .src_a_sel     (src_a_sel),
+        .src_b_sel     (src_b_sel),
+        .wb_sel        (wb_sel),
+
+        .mem_size      (mem_size),
+        .load_unsigned (load_unsigned),
+        .illegal       (illegal)
+
+    );
+
+    // Pack all control signals for comparison
+    logic [16:0] actual;
+
+    assign actual = {
+
+        reg_write,
+        mem_read,
+        mem_write,
+        branch,
+        jump,
+        jalr,
+
+        imm_sel,
+        src_a_sel,
+        src_b_sel,
+        wb_sel,
+
+        mem_size,
+        load_unsigned
+
+    };
+
+    task automatic check(
+
+        input logic [6:0] op,
+        input logic [2:0] f3,
+        input logic [6:0] f7,
+
+        input logic [5:0] enables,
+        input logic [2:0] imm,
+        input logic [1:0] src_a,
+        input logic       src_b,
+        input logic [1:0] wb,
+        input logic [1:0] size,
+        input logic       unsign,
+
+        input logic       exp_illegal,
+        input string      name
+
+    );
+
+        logic [16:0] expected;
+
+        opcode = op;
+        funct3 = f3;
+        funct7 = f7;
+
+        expected = {
+
+            enables,
+            imm,
+            src_a,
+            src_b,
+            wb,
+            size,
+            unsign
+
+        };
+
+        #10;
+
+        if ((actual === expected) &&
+            (illegal === exp_illegal)) begin
+
+            pass_count++;
+
+            $display(
+                "PASS: %s Control=%h Illegal=%b",
+                name, actual, illegal
+            );
+
+        end
+        else begin
+
+            fail_count++;
+
+            $error(
+                "FAIL: %s Expected=%h Actual=%h",
+                name, expected, actual
+            );
+
+            $display(
+                "Expected illegal=%b Actual=%b",
+                exp_illegal, illegal
+            );
+
+        end
+
+    endtask
+
+    initial begin
+
+        // enables order:
+        // {reg_write, mem_read, mem_write,
+        //  branch, jump, jalr}
+
+        // R-type instructions
+        check('h33, 0, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "ADD");
+
+        check('h33, 0, 'h20, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "SUB");
+
+        check('h33, 7, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "AND");
+
+        check('h33, 6, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "OR");
+
+        check('h33, 4, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "XOR");
+
+        check('h33, 1, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "SLL");
+
+        check('h33, 5, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "SRL");
+
+        check('h33, 5, 'h20, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "SRA");
+
+        check('h33, 2, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "SLT");
+
+        check('h33, 3, 'h00, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "SLTU");
+
+        // I-type arithmetic
+        check('h13, 0, 'h7F, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "ADDI");
+
+        check('h13, 7, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "ANDI");
+
+        check('h13, 6, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "ORI");
+
+        check('h13, 4, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "XORI");
+
+        check('h13, 1, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "SLLI");
+
+        check('h13, 5, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "SRLI");
+
+        check('h13, 5, 'h20, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "SRAI");
+
+        check('h13, 2, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "SLTI");
+
+        check('h13, 3, 'h00, 6'b100000,
+              0, 0, 1, 0, 2, 0, 0, "SLTIU");
+
+        // Load instructions
+        check('h03, 0, 0, 6'b110000,
+              0, 0, 1, 1, 0, 0, 0, "LB");
+
+        check('h03, 1, 0, 6'b110000,
+              0, 0, 1, 1, 1, 0, 0, "LH");
+
+        check('h03, 2, 0, 6'b110000,
+              0, 0, 1, 1, 2, 0, 0, "LW");
+
+        check('h03, 4, 0, 6'b110000,
+              0, 0, 1, 1, 0, 1, 0, "LBU");
+
+        check('h03, 5, 0, 6'b110000,
+              0, 0, 1, 1, 1, 1, 0, "LHU");
+
+        // Store instructions
+        check('h23, 0, 0, 6'b001000,
+              1, 0, 1, 0, 0, 0, 0, "SB");
+
+        check('h23, 1, 0, 6'b001000,
+              1, 0, 1, 0, 1, 0, 0, "SH");
+
+        check('h23, 2, 0, 6'b001000,
+              1, 0, 1, 0, 2, 0, 0, "SW");
+
+        // Branch instructions
+        check('h63, 0, 0, 6'b000100,
+              2, 0, 0, 0, 2, 0, 0, "BEQ");
+
+        check('h63, 1, 0, 6'b000100,
+              2, 0, 0, 0, 2, 0, 0, "BNE");
+
+        check('h63, 4, 0, 6'b000100,
+              2, 0, 0, 0, 2, 0, 0, "BLT");
+
+        check('h63, 5, 0, 6'b000100,
+              2, 0, 0, 0, 2, 0, 0, "BGE");
+
+        check('h63, 6, 0, 6'b000100,
+              2, 0, 0, 0, 2, 0, 0, "BLTU");
+
+        check('h63, 7, 0, 6'b000100,
+              2, 0, 0, 0, 2, 0, 0, "BGEU");
+
+        // Upper immediate instructions
+        check('h37, 0, 0, 6'b100000,
+              3, 2, 1, 3, 2, 0, 0, "LUI");
+
+        check('h17, 0, 0, 6'b100000,
+              3, 1, 1, 0, 2, 0, 0, "AUIPC");
+
+        // Jump instructions
+        check('h6F, 0, 0, 6'b100010,
+              4, 1, 1, 2, 2, 0, 0, "JAL");
+
+        check('h67, 0, 0, 6'b100011,
+              0, 0, 1, 2, 2, 0, 0, "JALR");
+
+        // Illegal instructions
+        check('h33, 0, 'h01, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "MUL_UNSUPPORTED");
+
+        check('h13, 1, 'h20, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_SLLI");
+
+        check('h13, 5, 'h01, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_SHIFT");
+
+        check('h03, 3, 0, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_LOAD");
+
+        check('h23, 7, 0, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_STORE");
+
+        check('h63, 2, 0, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_BRANCH");
+
+        check('h67, 1, 0, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_JALR");
+
+        check('h7F, 0, 0, 6'b000000,
+              0, 0, 0, 0, 2, 0, 1, "INVALID_OPCODE");
+
+        // Recovery after illegal instruction
+        check('h33, 0, 0, 6'b100000,
+              0, 0, 0, 0, 2, 0, 0, "LEGAL_RECOVERY");
+
+        $display("================================");
+        $display(" MAIN CONTROL UNIT REPORT");
+        $display("================================");
+
+        $display("Total Tests : %0d",
+                 pass_count + fail_count);
+
+        $display("Passed      : %0d", pass_count);
+        $display("Failed      : %0d", fail_count);
+
+        $display("================================");
+
+        if (fail_count != 0)
+            $fatal(1, "Control unit verification failed");
+
+        $finish;
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/control/forwarding_unit.sv
+========================================
+
+module forwarding_unit (
+
+    // Decode-stage instruction status
+    input logic id_valid,
+    input logic id_illegal,
+
+    // Decode-stage source addresses
+    input logic [4:0] id_rs1_addr,
+    input logic [4:0] id_rs2_addr,
+
+    // Source resource requirements
+    input logic id_rs1_required,
+    input logic id_rs2_required,
+
+    // Register file data
+    input logic [31:0] id_rs1_data,
+    input logic [31:0] id_rs2_data,
+
+    // Execute-stage instruction status
+    input logic ex_valid,
+    input logic ex_illegal,
+
+    // Execute-stage writeback information
+    input logic        ex_reg_write,
+    input logic [4:0]  ex_rd_addr,
+    input logic        ex_result_ready,
+    input logic [31:0] ex_wb_data,
+
+    // Forwarding control outputs
+    output logic forward_rs1,
+    output logic forward_rs2,
+
+    // Dependency information
+    output logic rs1_dependency,
+    output logic rs2_dependency,
+    output logic dependency_stall,
+
+    // Resolved operand values
+    output logic [31:0] rs1_forwarded_data,
+    output logic [31:0] rs2_forwarded_data
+
+);
+
+    logic producer_valid;
+    logic consumer_valid;
+
+    // A valid producer must intend to write
+    // a nonzero architectural register.
+    assign producer_valid =
+        ex_valid       &&
+        !ex_illegal    &&
+        ex_reg_write   &&
+        (ex_rd_addr != 5'd0);
+
+    // A valid consumer must be legal.
+    assign consumer_valid =
+        id_valid && !id_illegal;
+
+    // Detect RS1 RAW dependency
+    assign rs1_dependency =
+        consumer_valid   &&
+        producer_valid   &&
+        id_rs1_required  &&
+        (id_rs1_addr != 5'd0) &&
+        (id_rs1_addr == ex_rd_addr);
+
+    // Detect RS2 RAW dependency
+    assign rs2_dependency =
+        consumer_valid   &&
+        producer_valid   &&
+        id_rs2_required  &&
+        (id_rs2_addr != 5'd0) &&
+        (id_rs2_addr == ex_rd_addr);
+
+    // Forward only when the final result
+    // is available.
+    assign forward_rs1 =
+        rs1_dependency && ex_result_ready;
+
+    assign forward_rs2 =
+        rs2_dependency && ex_result_ready;
+
+    // Stall when a required dependency
+    // cannot yet be resolved.
+    assign dependency_stall =
+        (rs1_dependency || rs2_dependency) &&
+        !ex_result_ready;
+
+    // First operand selection
+    always_comb begin
+
+        if (id_rs1_addr == 5'd0)
+            rs1_forwarded_data = 32'd0;
+
+        else if (forward_rs1)
+            rs1_forwarded_data = ex_wb_data;
+
+        else
+            rs1_forwarded_data = id_rs1_data;
+
+    end
+
+    // Second operand selection
+    always_comb begin
+
+        if (id_rs2_addr == 5'd0)
+            rs2_forwarded_data = 32'd0;
+
+        else if (forward_rs2)
+            rs2_forwarded_data = ex_wb_data;
+
+        else
+            rs2_forwarded_data = id_rs2_data;
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/control/hazard_unit.sv
+========================================
+
+module hazard_unit (
+
+    // Decode-stage status
+    input logic id_valid,
+
+    // Execute-stage status
+    input logic ex_valid,
+    input logic ex_ready,
+
+    // Forwarding-unit dependency status
+    input logic dependency_stall,
+
+    // Branch-unit redirect request
+    input logic ex_redirect_valid,
+
+    // Execution-stage fault
+    input logic ex_fault,
+
+    // Instruction fetch availability
+    input logic fetch_ready,
+
+    // Processor halt request
+    input logic halt_req,
+
+    // Program Counter control
+    output logic pc_stall,
+
+    // IF/ID register control
+    output logic if_id_stall,
+    output logic if_id_flush,
+
+    // ID/EX register control
+    output logic id_ex_stall,
+    output logic id_ex_flush,
+
+    // Accepted control-flow redirect
+    output logic redirect_accept,
+
+    // Architectural completion
+    output logic ex_commit,
+
+    // Pipeline advancement
+    output logic id_advance,
+    output logic fetch_accept,
+
+    // Fault handling
+    output logic fault_accept,
+
+    // Overall pipeline stall indication
+    output logic pipeline_stall
+
+);
+
+    always_comb begin
+
+        // =============================
+        // Default output assignments
+        // =============================
+
+        pc_stall        = 1'b0;
+
+        if_id_stall     = 1'b0;
+        if_id_flush     = 1'b0;
+
+        id_ex_stall     = 1'b0;
+        id_ex_flush     = 1'b0;
+
+        redirect_accept = 1'b0;
+
+        ex_commit       = 1'b0;
+
+        id_advance      = 1'b0;
+        fetch_accept    = 1'b0;
+
+        fault_accept    = 1'b0;
+        pipeline_stall  = 1'b0;
+
+        // =============================
+        // Priority 1: Processor halt
+        // =============================
+
+        if (halt_req) begin
+
+            pc_stall       = 1'b1;
+            if_id_stall    = 1'b1;
+            id_ex_stall    = 1'b1;
+
+            pipeline_stall = 1'b1;
+
+        end
+
+        // =============================
+        // Priority 2: Execute fault
+        // =============================
+
+        else if (ex_valid && ex_fault) begin
+
+            pc_stall       = 1'b1;
+
+            if_id_flush    = 1'b1;
+            id_ex_flush    = 1'b1;
+
+            fault_accept   = 1'b1;
+
+            pipeline_stall = 1'b1;
+
+        end
+
+        // =============================
+        // Priority 3: Execute backpressure
+        // =============================
+
+        else if (ex_valid && !ex_ready) begin
+
+            pc_stall       = 1'b1;
+
+            if_id_stall    = 1'b1;
+            id_ex_stall    = 1'b1;
+
+            pipeline_stall = 1'b1;
+
+        end
+
+        // =============================
+        // Priority 4: Branch or jump
+        // =============================
+
+        else if (ex_valid && ex_redirect_valid) begin
+
+            redirect_accept = 1'b1;
+
+            if_id_flush     = 1'b1;
+            id_ex_flush     = 1'b1;
+
+            // Older branch/jump completes.
+            ex_commit       = 1'b1;
+
+        end
+
+        // =============================
+        // Priority 5: Unresolved RAW
+        // =============================
+
+        else if (id_valid && dependency_stall) begin
+
+            pc_stall       = 1'b1;
+
+            if_id_stall    = 1'b1;
+
+            // Execute slot can be released.
+            // Insert a bubble instead of
+            // capturing unresolved operands.
+            id_ex_flush    = 1'b1;
+
+            ex_commit      = ex_valid;
+
+            pipeline_stall = 1'b1;
+
+        end
+
+        // =============================
+        // Priority 6: Fetch unavailable
+        // =============================
+
+        else if (!fetch_ready) begin
+
+            pc_stall       = 1'b1;
+
+            // Consume the current decode
+            // instruction without replacing it.
+            if_id_flush    = 1'b1;
+
+            id_advance     = id_valid;
+
+            ex_commit      = ex_valid;
+
+            pipeline_stall = 1'b1;
+
+        end
+
+        // =============================
+        // Priority 7: Normal operation
+        // =============================
+
+        else begin
+
+            fetch_accept = 1'b1;
+
+            id_advance   = id_valid;
+
+            ex_commit    = ex_valid;
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/alu.sv
+========================================
+
+module alu
+    import riscv_pkg::*;
+(
+    input  logic [XLEN-1:0] operand_a,
+    input  logic [XLEN-1:0] operand_b,
+    input  alu_op_t         alu_ctrl,
+
+    output logic [XLEN-1:0] result,
+    output logic            zero
+);
+
+    always_comb begin
+
+        case (alu_ctrl)
+
+            ALU_ADD:
+                result = operand_a + operand_b;
+
+            ALU_SUB:
+                result = operand_a - operand_b;
+
+            ALU_AND:
+                result = operand_a & operand_b;
+
+            ALU_OR:
+                result = operand_a | operand_b;
+
+            ALU_XOR:
+                result = operand_a ^ operand_b;
+
+            ALU_SLL:
+                result = operand_a
+                         << operand_b[4:0];
+
+            ALU_SRL:
+                result = operand_a
+                         >> operand_b[4:0];
+
+            ALU_SRA:
+                result = $signed(operand_a)
+                         >>> operand_b[4:0];
+
+            ALU_SLT:
+                result = ($signed(operand_a) <
+                          $signed(operand_b))
+                          ? 32'd1 : 32'd0;
+
+            ALU_SLTU:
+                result = (operand_a < operand_b)
+                          ? 32'd1 : 32'd0;
+
+            ALU_PASS_B:
+                result = operand_b;
+
+            default:
+                result = '0;
+
+        endcase
+
+    end
+
+    assign zero = (result == '0);
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/branch_unit.sv
+========================================
+
+module branch_unit (
+
+    input  logic        ex_valid,
+
+    input  logic        branch,
+    input  logic        jump,
+    input  logic        jalr,
+
+    input  logic [2:0]  funct3,
+
+    input  logic [31:0] pc,
+    input  logic [31:0] rs1_data,
+    input  logic [31:0] rs2_data,
+    input  logic [31:0] imm_out,
+
+    output logic        branch_taken,
+
+    output logic        redirect_valid,
+    output logic [31:0] redirect_pc,
+
+    output logic        target_misaligned,
+    output logic        illegal
+
+);
+
+    logic [31:0] target_addr;
+
+    always_comb begin
+
+        // Default assignments
+        branch_taken      = 1'b0;
+        redirect_valid    = 1'b0;
+        redirect_pc       = 32'd0;
+
+        target_misaligned = 1'b0;
+        illegal           = 1'b0;
+
+        target_addr       = 32'd0;
+
+        // Process only valid instructions
+        if (ex_valid) begin
+
+            // Conflicting control signals
+            if ((branch && jump) ||
+                (jalr && !jump)) begin
+
+                illegal = 1'b1;
+
+            end
+
+            // Unconditional jump
+            else if (jump) begin
+
+                // JALR
+                if (jalr) begin
+
+                    if (funct3 == 3'b000) begin
+
+                        branch_taken = 1'b1;
+
+                        target_addr =
+                            (rs1_data + imm_out) &
+                            32'hFFFFFFFE;
+
+                    end
+                    else begin
+
+                        illegal = 1'b1;
+
+                    end
+
+                end
+
+                // JAL
+                else begin
+
+                    branch_taken = 1'b1;
+
+                    target_addr = pc + imm_out;
+
+                end
+
+            end
+
+            // Conditional branch
+            else if (branch) begin
+
+                target_addr = pc + imm_out;
+
+                case (funct3)
+
+                    // BEQ
+                    3'b000: begin
+
+                        branch_taken =
+                            (rs1_data == rs2_data);
+
+                    end
+
+                    // BNE
+                    3'b001: begin
+
+                        branch_taken =
+                            (rs1_data != rs2_data);
+
+                    end
+
+                    // BLT
+                    3'b100: begin
+
+                        branch_taken =
+                            ($signed(rs1_data) <
+                             $signed(rs2_data));
+
+                    end
+
+                    // BGE
+                    3'b101: begin
+
+                        branch_taken =
+                            ($signed(rs1_data) >=
+                             $signed(rs2_data));
+
+                    end
+
+                    // BLTU
+                    3'b110: begin
+
+                        branch_taken =
+                            (rs1_data < rs2_data);
+
+                    end
+
+                    // BGEU
+                    3'b111: begin
+
+                        branch_taken =
+                            (rs1_data >= rs2_data);
+
+                    end
+
+                    default: begin
+
+                        illegal = 1'b1;
+
+                    end
+
+                endcase
+
+            end
+
+            // Validate taken branch or jump target
+            if (branch_taken && !illegal) begin
+
+                // RV32I requires 4-byte alignment
+                if (target_addr[1:0] != 2'b00) begin
+
+                    target_misaligned = 1'b1;
+
+                end
+                else begin
+
+                    redirect_valid = 1'b1;
+                    redirect_pc    = target_addr;
+
+                end
+
+            end
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/data_memory.sv
+========================================
+
+module data_memory #(
+
+    parameter int MEM_BYTES = 4096,
+
+    parameter logic [31:0] BASE_ADDR =
+        32'h00000000
+
+)(
+
+    input  logic        clk,
+    input  logic        rst_n,
+
+    input  logic        mem_read,
+    input  logic        mem_write,
+
+    input  logic [31:0] addr,
+    input  logic [31:0] write_data,
+
+    input  logic [1:0]  mem_size,
+    input  logic        load_unsigned,
+    input  logic write_commit,
+    output logic [31:0] read_data,
+    output logic        addr_error
+
+);
+
+    localparam MEM_BYTE = 2'b00,
+               MEM_HALF = 2'b01,
+               MEM_WORD = 2'b10;
+
+    // Byte-addressable memory
+    logic [7:0] mem [0:MEM_BYTES-1];
+
+    logic [31:0] offset;
+    logic [2:0]  access_bytes;
+
+    logic        misaligned;
+    logic        invalid_size;
+
+    assign offset = addr - BASE_ADDR;
+
+    // Access size and alignment checking
+    always_comb begin
+
+        access_bytes = 3'd0;
+        misaligned   = 1'b0;
+        invalid_size = 1'b0;
+
+        case (mem_size)
+
+            MEM_BYTE: begin
+                access_bytes = 3'd1;
+            end
+
+            MEM_HALF: begin
+                access_bytes = 3'd2;
+                misaligned   = addr[0];
+            end
+
+            MEM_WORD: begin
+                access_bytes = 3'd4;
+                misaligned   = (addr[1:0] != 2'b00);
+            end
+
+            default: begin
+                invalid_size = 1'b1;
+            end
+
+        endcase
+
+    end
+
+    // Address and request validation
+    always_comb begin
+
+        addr_error = 1'b0;
+
+        if (mem_read || mem_write) begin
+
+            if (mem_read && mem_write)
+                addr_error = 1'b1;
+
+            else if (invalid_size || misaligned)
+                addr_error = 1'b1;
+
+            else if (addr < BASE_ADDR)
+                addr_error = 1'b1;
+
+            else if (
+                ({1'b0, offset} +
+                 {30'd0, access_bytes}) > MEM_BYTES
+            )
+                addr_error = 1'b1;
+
+        end
+
+    end
+
+    // Synchronous memory write
+    // Active-low asynchronous reset
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            for (int i = 0; i < MEM_BYTES; i++) begin
+                mem[i] <= 8'd0;
+            end
+
+        end
+        else if (mem_write && write_commit &&!addr_error) begin
+
+            case (mem_size)
+
+                // SB
+                MEM_BYTE: begin
+
+                    mem[offset] <= write_data[7:0];
+
+                end
+
+                // SH
+                MEM_HALF: begin
+
+                    mem[offset]     <= write_data[7:0];
+                    mem[offset + 1] <= write_data[15:8];
+
+                end
+
+                // SW
+                MEM_WORD: begin
+
+                    mem[offset]     <= write_data[7:0];
+                    mem[offset + 1] <= write_data[15:8];
+                    mem[offset + 2] <= write_data[23:16];
+                    mem[offset + 3] <= write_data[31:24];
+
+                end
+
+                default: begin
+                    // No memory update
+                end
+
+            endcase
+
+        end
+
+    end
+
+    // Asynchronous memory read
+    always_comb begin
+
+        read_data = 32'd0;
+
+        if (mem_read && !addr_error) begin
+
+            case (mem_size)
+
+                // LB and LBU
+                MEM_BYTE: begin
+
+                    if (load_unsigned)
+
+                        read_data = {
+                            24'd0,
+                            mem[offset]
+                        };
+
+                    else
+
+                        read_data = {
+                            {24{mem[offset][7]}},
+                            mem[offset]
+                        };
+
+                end
+
+                // LH and LHU
+                MEM_HALF: begin
+
+                    if (load_unsigned)
+
+                        read_data = {
+                            16'd0,
+                            mem[offset + 1],
+                            mem[offset]
+                        };
+
+                    else
+
+                        read_data = {
+                            {16{mem[offset + 1][7]}},
+                            mem[offset + 1],
+                            mem[offset]
+                        };
+
+                end
+
+                // LW
+                MEM_WORD: begin
+
+                    read_data = {
+                        mem[offset + 3],
+                        mem[offset + 2],
+                        mem[offset + 1],
+                        mem[offset]
+                    };
+
+                end
+
+                default: read_data = 32'd0;
+
+            endcase
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/immediate_generator.sv
+========================================
+
+module immediate_generator (
+
+    input  logic [31:0] instruction,
+    input  logic [2:0]  imm_sel,
+
+    output logic [31:0] imm_out
+);
+
+    localparam IMM_I = 3'b000,
+               IMM_S = 3'b001,
+               IMM_B = 3'b010,
+               IMM_U = 3'b011,
+               IMM_J = 3'b100;
+
+    always_comb begin
+
+        case (imm_sel)
+
+            // I-type immediate
+            IMM_I: begin
+
+                imm_out = {
+                    {20{instruction[31]}},
+                    instruction[31:20]
+                };
+
+            end
+
+            // S-type immediate
+            IMM_S: begin
+
+                imm_out = {
+                    {20{instruction[31]}},
+                    instruction[31:25],
+                    instruction[11:7]
+                };
+
+            end
+
+            // B-type immediate
+            IMM_B: begin
+
+                imm_out = {
+                    {19{instruction[31]}},
+                    instruction[31],
+                    instruction[7],
+                    instruction[30:25],
+                    instruction[11:8],
+                    1'b0
+                };
+
+            end
+
+            // U-type immediate
+            IMM_U: begin
+
+                imm_out = {
+                    instruction[31:12],
+                    12'b0
+                };
+
+            end
+
+            // J-type immediate
+            IMM_J: begin
+
+                imm_out = {
+                    {11{instruction[31]}},
+                    instruction[31],
+                    instruction[19:12],
+                    instruction[20],
+                    instruction[30:21],
+                    1'b0
+                };
+
+            end
+
+            default: imm_out = 32'd0;
+
+        endcase
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/instruction_memory.sv
+========================================
+
+module instruction_memory #(
+
+    parameter int MEM_DEPTH = 1024,
+
+    parameter logic [31:0] BASE_ADDR =
+        32'h00000000,
+
+    parameter string INIT_FILE = ""
+
+)(
+
+    input  logic [31:0] addr,
+
+    output logic [31:0] instruction,
+
+    output logic        addr_error
+
+);
+
+    // RISC-V NOP: ADDI x0, x0, 0
+    localparam logic [31:0] NOP =
+        32'h00000013;
+
+    // Instruction storage
+    logic [31:0] mem [0:MEM_DEPTH-1];
+
+    logic [31:0] offset;
+    logic [31:0] word_index;
+
+    // Initialize instruction memory
+    initial begin
+
+        // Fill unused locations with NOP
+        for (int i = 0; i < MEM_DEPTH; i++) begin
+
+            mem[i] = NOP;
+
+        end
+
+        // Load program from HEX file
+        if (INIT_FILE != "") begin
+
+            $readmemh(INIT_FILE, mem);
+
+        end
+
+    end
+
+    // Address calculation
+    assign offset = addr - BASE_ADDR;
+
+    assign word_index = offset >> 2;
+
+    // Asynchronous instruction fetch
+    always_comb begin
+
+        instruction = NOP;
+        addr_error  = 1'b0;
+
+        // Check instruction alignment
+        if (addr[1:0] != 2'b00) begin
+
+            addr_error = 1'b1;
+
+        end
+
+        // Check lower address boundary
+        else if (addr < BASE_ADDR) begin
+
+            addr_error = 1'b1;
+
+        end
+
+        // Check upper address boundary
+        else if (word_index >= MEM_DEPTH) begin
+
+            addr_error = 1'b1;
+
+        end
+
+        // Valid instruction address
+        else begin
+
+            instruction = mem[word_index];
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/program_counter.sv
+========================================
+
+module program_counter #(
+
+    parameter logic [31:0] RESET_PC = 32'h00000000
+
+)(
+
+    input  logic        clk,
+    input  logic        rst_n,
+
+    input  logic        stall,
+
+    input  logic        redirect_valid,
+    input  logic [31:0] redirect_pc,
+
+    output logic [31:0] pc,
+    output logic [31:0] pc_plus4
+
+);
+
+    logic [31:0] next_pc;
+
+    // Sequential instruction address
+    assign pc_plus4 = pc + 32'd4;
+
+    // Next PC selection
+    always_comb begin
+
+        if (redirect_valid)
+            next_pc = redirect_pc;
+
+        else if (stall)
+            next_pc = pc;
+
+        else
+            next_pc = pc_plus4;
+
+    end
+
+    // Program Counter register
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+            pc <= RESET_PC;
+
+        else
+            pc <= next_pc;
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/register_file.sv
+========================================
+
+module register_file (
+
+    input  logic        clk,
+    input  logic        rst_n,
+
+    input  logic        write_en,
+
+    input  logic [4:0]  rs1_addr,
+    input  logic [4:0]  rs2_addr,
+    input  logic [4:0]  rd_addr,
+
+    input  logic [31:0] write_data,
+
+    output logic [31:0] rs1_data,
+    output logic [31:0] rs2_data
+);
+
+    // Register storage
+    logic [31:0] regs [0:31];
+
+    // Synchronous write and asynchronous reset
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            for (int i = 0; i < 32; i++) begin
+                regs[i] <= 32'd0;
+            end
+
+        end
+        else if (write_en && (rd_addr != 5'd0)) begin
+
+            regs[rd_addr] <= write_data;
+
+        end
+
+    end
+
+    // Asynchronous read port 1
+    assign rs1_data = (rs1_addr == 5'd0)
+                      ? 32'd0 : regs[rs1_addr];
+
+    // Asynchronous read port 2
+    assign rs2_data = (rs2_addr == 5'd0)
+                      ? 32'd0 : regs[rs2_addr];
+
+endmodule
+
+
+
+========================================
+FILE: rtl/datapath/writeback_unit.sv
+========================================
+
+module writeback_unit (
+
+    // Execution stage control
+    input  logic        ex_valid,
+    input  logic        ex_commit,
+    input  logic        reg_write,
+    input  logic        exception,
+
+    // Writeback selection
+    input  logic [1:0]  wb_sel,
+
+    // Destination register
+    input  logic [4:0]  rd_addr,
+
+    // Writeback data sources
+    input  logic [31:0] alu_result,
+    input  logic [31:0] mem_read_data,
+    input  logic [31:0] pc_plus4,
+    input  logic [31:0] imm_out,
+
+    // Register file writeback interface
+    output logic        wb_we,
+    output logic [4:0]  wb_rd,
+    output logic [31:0] wb_data
+
+);
+
+    // Writeback source encoding
+    localparam WB_ALU = 2'b00,
+               WB_MEM = 2'b01,
+               WB_PC4 = 2'b10,
+               WB_IMM = 2'b11;
+
+    // Writeback data selection
+    always_comb begin
+
+        case (wb_sel)
+
+            WB_ALU: begin
+                wb_data = alu_result;
+            end
+
+            WB_MEM: begin
+                wb_data = mem_read_data;
+            end
+
+            WB_PC4: begin
+                wb_data = pc_plus4;
+            end
+
+            WB_IMM: begin
+                wb_data = imm_out;
+            end
+
+            default: begin
+                wb_data = 32'd0;
+            end
+
+        endcase
+
+    end
+
+    // Destination register forwarding
+    assign wb_rd = rd_addr;
+
+    // Architectural write qualification
+    assign wb_we =
+        ex_valid       &&
+        ex_commit      &&
+        reg_write      &&
+        !exception     &&
+        (rd_addr != 5'd0);
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/adaptive_pmu.sv
+========================================
+
+module adaptive_pmu #(
+
+    parameter bit ENABLE_COUNTERS = 1'b1
+
+)(
+
+    input logic clk,
+    input logic rst_n,
+
+    // Experimental mode
+    input logic [2:0] power_mode,
+
+    // Pipeline safety signals
+    input logic id_valid,
+    input logic id_illegal,
+    input logic stall,
+    input logic flush,
+
+    // Previous low-power modules
+    input logic [8:0] id_update_mask,
+    input logic [8:0] data_change_mask,
+    input logic [8:0] mandatory_mask,
+
+    // Functional bank enables
+    output logic rs1_en,
+    output logic rs2_en,
+    output logic imm_en,
+    output logic rd_en,
+
+    output logic [3:0] bank_enable_mask,
+
+    // Diagnostic masks
+    output logic [3:0] resource_bank_mask,
+    output logic [3:0] changed_bank_mask,
+    output logic [3:0] mandatory_bank_mask,
+
+    output logic capture_allowed,
+    output logic operand_isolation_en,
+    output logic mode_error,
+
+    // Research activity counters
+    output logic [63:0] total_cycles,
+    output logic [63:0] capture_cycles,
+
+    output logic [63:0] possible_bank_events,
+    output logic [63:0] enabled_bank_events,
+    output logic [63:0] suppressed_bank_events,
+
+    output logic [63:0] resource_saved_events,
+    output logic [63:0] data_saved_events,
+
+    output logic [63:0] enabled_bit_events,
+    output logic [63:0] suppressed_bit_events
+
+);
+
+    // =====================================
+    // 1. OPERATING MODE DEFINITIONS
+    // =====================================
+
+    localparam logic [2:0] MODE_D0 = 3'd0;
+    localparam logic [2:0] MODE_D1 = 3'd1;
+    localparam logic [2:0] MODE_D2 = 3'd2;
+    localparam logic [2:0] MODE_D3 = 3'd3;
+    localparam logic [2:0] MODE_D4 = 3'd4;
+
+    logic [3:0] selected_bank_mask;
+    logic [3:0] eligible_bank_mask;
+
+    // =====================================
+    // 2. PIPELINE CAPTURE AUTHORIZATION
+    // =====================================
+
+    assign capture_allowed =
+
+        rst_n       &&
+        id_valid    &&
+        !id_illegal &&
+        !stall      &&
+        !flush;
+
+    // =====================================
+    // 3. RESOURCE MASK MAPPING
+    // =====================================
+
+    // Physical bank order:
+    // Bit 3 = RS1
+    // Bit 2 = RS2 / Store data
+    // Bit 1 = Immediate
+    // Bit 0 = RD
+
+    assign resource_bank_mask = {
+
+        id_update_mask[8],
+
+        id_update_mask[7] |
+        id_update_mask[0],
+
+        id_update_mask[6],
+
+        id_update_mask[4]
+
+    };
+
+    // =====================================
+    // 4. DATA CHANGE MASK MAPPING
+    // =====================================
+
+    assign changed_bank_mask = {
+
+        data_change_mask[8],
+
+        data_change_mask[7] |
+        data_change_mask[0],
+
+        data_change_mask[6],
+
+        data_change_mask[4]
+
+    };
+
+    // =====================================
+    // 5. MANDATORY UPDATE MASK
+    // =====================================
+
+    assign mandatory_bank_mask = {
+
+        mandatory_mask[8],
+
+        mandatory_mask[7] |
+        mandatory_mask[0],
+
+        mandatory_mask[6],
+
+        mandatory_mask[4]
+
+    };
+
+    assign eligible_bank_mask =
+
+        resource_bank_mask |
+        mandatory_bank_mask;
+
+    // =====================================
+    // 6. ADAPTIVE MODE SELECTION
+    // =====================================
+
+    always_comb begin
+
+        selected_bank_mask = 4'b1111;
+
+        operand_isolation_en = 1'b0;
+        mode_error = 1'b0;
+
+        case (power_mode)
+
+            MODE_D0,
+            MODE_D1: begin
+
+                // Conventional capture policy
+
+                selected_bank_mask = 4'b1111;
+
+            end
+
+            MODE_D2: begin
+
+                // Resource-aware gating
+
+                selected_bank_mask =
+
+                    resource_bank_mask |
+                    mandatory_bank_mask;
+
+            end
+
+            MODE_D3,
+            MODE_D4: begin
+
+                // Resource + data-aware gating
+
+                selected_bank_mask =
+
+                    (resource_bank_mask &
+                     changed_bank_mask) |
+
+                    mandatory_bank_mask;
+
+                if (power_mode == MODE_D4)
+
+                    operand_isolation_en = 1'b1;
+
+            end
+
+            default: begin
+
+                // Conservative fallback:
+                // do not suppress required payloads.
+
+                selected_bank_mask = 4'b1111;
+
+                mode_error = 1'b1;
+
+            end
+
+        endcase
+
+    end
+
+    // =====================================
+    // 7. FINAL FUNCTIONAL ENABLES
+    // =====================================
+
+    assign bank_enable_mask =
+
+        capture_allowed ?
+
+        selected_bank_mask : 4'b0000;
+
+    assign rs1_en = bank_enable_mask[3];
+    assign rs2_en = bank_enable_mask[2];
+    assign imm_en = bank_enable_mask[1];
+    assign rd_en  = bank_enable_mask[0];
+
+    // =====================================
+    // 8. WEIGHTED BIT EVENT FUNCTION
+    // =====================================
+
+    function automatic logic [63:0] bit_events(
+
+        input logic [3:0] mask
+
+    );
+
+        bit_events =
+
+            (mask[3] ? 64'd32 : 64'd0) +
+
+            (mask[2] ? 64'd32 : 64'd0) +
+
+            (mask[1] ? 64'd32 : 64'd0) +
+
+            (mask[0] ? 64'd5  : 64'd0);
+
+    endfunction
+
+    // =====================================
+    // 9. RESEARCH ACTIVITY COUNTERS
+    // =====================================
+
+    generate
+
+        if (ENABLE_COUNTERS) begin : g_counters
+
+            always_ff @(posedge clk or negedge rst_n) begin
+
+                if (!rst_n) begin
+
+                    total_cycles <= 64'd0;
+                    capture_cycles <= 64'd0;
+
+                    possible_bank_events <= 64'd0;
+                    enabled_bank_events <= 64'd0;
+                    suppressed_bank_events <= 64'd0;
+
+                    resource_saved_events <= 64'd0;
+                    data_saved_events <= 64'd0;
+
+                    enabled_bit_events <= 64'd0;
+                    suppressed_bit_events <= 64'd0;
+
+                end
+                else begin
+
+                    total_cycles <= total_cycles + 64'd1;
+
+                    // Four possible bank-clock events
+                    // per original source-clock cycle.
+
+                    possible_bank_events <=
+
+                        possible_bank_events + 64'd4;
+
+                    enabled_bank_events <=
+
+                        enabled_bank_events +
+
+                        $countones(bank_enable_mask);
+
+                    suppressed_bank_events <=
+
+                        suppressed_bank_events +
+
+                        (64'd4 -
+                         $countones(bank_enable_mask));
+
+                    enabled_bit_events <=
+
+                        enabled_bit_events +
+
+                        bit_events(bank_enable_mask);
+
+                    suppressed_bit_events <=
+
+                        suppressed_bit_events +
+
+                        (64'd101 -
+                         bit_events(bank_enable_mask));
+
+                    if (capture_allowed) begin
+
+                        capture_cycles <=
+
+                            capture_cycles + 64'd1;
+
+                        // Resource-aware contribution
+
+                        if ((power_mode == MODE_D2) ||
+                            (power_mode == MODE_D3) ||
+                            (power_mode == MODE_D4)) begin
+
+                            resource_saved_events <=
+
+                                resource_saved_events +
+
+                                (64'd4 -
+
+                                 $countones(
+                                     eligible_bank_mask
+                                 ));
+
+                        end
+
+                        // Additional data-aware contribution
+
+                        if ((power_mode == MODE_D3) ||
+                            (power_mode == MODE_D4)) begin
+
+                            data_saved_events <=
+
+                                data_saved_events +
+
+                                $countones(
+
+                                    eligible_bank_mask &
+                                    ~bank_enable_mask
+
+                                );
+
+                        end
+
+                    end
+
+                end
+
+            end
+
+        end
+        else begin : g_no_counters
+
+            assign total_cycles = 64'd0;
+            assign capture_cycles = 64'd0;
+
+            assign possible_bank_events = 64'd0;
+            assign enabled_bank_events = 64'd0;
+            assign suppressed_bank_events = 64'd0;
+
+            assign resource_saved_events = 64'd0;
+            assign data_saved_events = 64'd0;
+
+            assign enabled_bit_events = 64'd0;
+            assign suppressed_bit_events = 64'd0;
+
+        end
+
+    endgenerate
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/clock_gating_unit.sv
+========================================
+
+module clock_gating_unit #(
+
+    parameter bit ENABLE_GATING   = 1'b1,
+    parameter bit ENABLE_COUNTERS = 1'b1
+
+)(
+
+    input logic clk,
+    input logic rst_n,
+
+    // Functional enables from APMU
+    input logic rs1_en,
+    input logic rs2_en,
+    input logic imm_en,
+    input logic rd_en,
+
+    // Test-mode override
+    input logic test_en,
+
+    // Physical gated clocks
+    output wire rs1_clk,
+    output wire rs2_clk,
+    output wire imm_clk,
+    output wire rd_clk,
+
+    // Actual clock-edge counters
+    output logic [63:0] source_edges,
+
+    output logic [63:0] rs1_edges,
+    output logic [63:0] rs2_edges,
+    output logic [63:0] imm_edges,
+    output logic [63:0] rd_edges,
+
+    // Aggregate research metrics
+    output wire [63:0] possible_bank_edges,
+    output wire [63:0] actual_bank_edges,
+    output wire [63:0] suppressed_bank_edges,
+
+    output wire [63:0] possible_bit_edges,
+    output wire [63:0] actual_bit_edges,
+    output wire [63:0] suppressed_bit_edges
+
+);
+
+    // =====================================
+    // 1. PHYSICAL CLOCK GENERATION
+    // =====================================
+
+    generate
+
+        if (ENABLE_GATING) begin : g_clock_gating
+
+            icg_cell u_icg_rs1 (
+
+                .clk(clk),
+                .en(rs1_en),
+                .test_en(test_en),
+                .gclk(rs1_clk)
+
+            );
+
+            icg_cell u_icg_rs2 (
+
+                .clk(clk),
+                .en(rs2_en),
+                .test_en(test_en),
+                .gclk(rs2_clk)
+
+            );
+
+            icg_cell u_icg_imm (
+
+                .clk(clk),
+                .en(imm_en),
+                .test_en(test_en),
+                .gclk(imm_clk)
+
+            );
+
+            icg_cell u_icg_rd (
+
+                .clk(clk),
+                .en(rd_en),
+                .test_en(test_en),
+                .gclk(rd_clk)
+
+            );
+
+        end
+        else begin : g_ungated
+
+            // Static ungated configuration
+
+            assign rs1_clk = clk;
+            assign rs2_clk = clk;
+            assign imm_clk = clk;
+            assign rd_clk  = clk;
+
+        end
+
+    endgenerate
+
+    // =====================================
+    // 2. ACTUAL CLOCK-EDGE MONITORING
+    // =====================================
+
+    generate
+
+        if (ENABLE_COUNTERS) begin : g_counters
+
+            // Original clock counter
+
+            always_ff @(posedge clk or negedge rst_n) begin
+
+                if (!rst_n)
+                    source_edges <= 64'd0;
+                else
+                    source_edges <= source_edges + 64'd1;
+
+            end
+
+            // RS1 gated-clock counter
+
+            always_ff @(posedge rs1_clk or negedge rst_n) begin
+
+                if (!rst_n)
+                    rs1_edges <= 64'd0;
+                else
+                    rs1_edges <= rs1_edges + 64'd1;
+
+            end
+
+            // RS2 gated-clock counter
+
+            always_ff @(posedge rs2_clk or negedge rst_n) begin
+
+                if (!rst_n)
+                    rs2_edges <= 64'd0;
+                else
+                    rs2_edges <= rs2_edges + 64'd1;
+
+            end
+
+            // Immediate gated-clock counter
+
+            always_ff @(posedge imm_clk or negedge rst_n) begin
+
+                if (!rst_n)
+                    imm_edges <= 64'd0;
+                else
+                    imm_edges <= imm_edges + 64'd1;
+
+            end
+
+            // Destination gated-clock counter
+
+            always_ff @(posedge rd_clk or negedge rst_n) begin
+
+                if (!rst_n)
+                    rd_edges <= 64'd0;
+                else
+                    rd_edges <= rd_edges + 64'd1;
+
+            end
+
+        end
+        else begin : g_no_counters
+
+            assign source_edges = 64'd0;
+
+            assign rs1_edges = 64'd0;
+            assign rs2_edges = 64'd0;
+            assign imm_edges = 64'd0;
+            assign rd_edges  = 64'd0;
+
+        end
+
+    endgenerate
+
+    // =====================================
+    // 3. BANK-CLOCK ACTIVITY METRICS
+    // =====================================
+
+    assign possible_bank_edges =
+
+        source_edges * 64'd4;
+
+    assign actual_bank_edges =
+
+        rs1_edges +
+        rs2_edges +
+        imm_edges +
+        rd_edges;
+
+    assign suppressed_bank_edges =
+
+        possible_bank_edges -
+        actual_bank_edges;
+
+    // =====================================
+    // 4. WEIGHTED BIT-CLOCK METRICS
+    // =====================================
+
+    assign possible_bit_edges =
+
+        source_edges * 64'd101;
+
+    assign actual_bit_edges =
+
+        (rs1_edges * 64'd32) +
+        (rs2_edges * 64'd32) +
+        (imm_edges * 64'd32) +
+        (rd_edges  * 64'd5);
+
+    assign suppressed_bit_edges =
+
+        possible_bit_edges -
+        actual_bit_edges;
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/data_change_detector.sv
+========================================
+
+module data_change_detector (
+
+    // Incoming ID-stage payloads
+
+    input logic [31:0] id_rs1_data,
+    input logic [31:0] id_rs2_data,
+    input logic [31:0] id_imm,
+    input logic [31:0] id_pc,
+    input logic [4:0]  id_rd_addr,
+
+    // Currently stored EX-stage payloads
+
+    input logic [31:0] ex_rs1_data,
+    input logic [31:0] ex_rs2_data,
+    input logic [31:0] ex_imm,
+    input logic [31:0] ex_pc,
+    input logic [4:0]  ex_rd_addr,
+
+    // Individual data change outputs
+
+    output logic rs1_changed,
+    output logic rs2_changed,
+    output logic imm_changed,
+    output logic pc_changed,
+    output logic rd_changed,
+
+    output logic store_data_changed,
+
+    // Packed resource change mask
+
+    output logic [8:0] data_change_mask
+
+);
+
+    // =====================================
+    // 1. SOURCE OPERAND COMPARATORS
+    // =====================================
+
+    assign rs1_changed =
+
+        |(id_rs1_data ^ ex_rs1_data);
+
+    assign rs2_changed =
+
+        |(id_rs2_data ^ ex_rs2_data);
+
+    // =====================================
+    // 2. IMMEDIATE COMPARATOR
+    // =====================================
+
+    assign imm_changed =
+
+        |(id_imm ^ ex_imm);
+
+    // =====================================
+    // 3. PC PAYLOAD COMPARATOR
+    // =====================================
+
+    assign pc_changed =
+
+        |(id_pc ^ ex_pc);
+
+    // =====================================
+    // 4. DESTINATION REGISTER COMPARATOR
+    // =====================================
+
+    assign rd_changed =
+
+        |(id_rd_addr ^ ex_rd_addr);
+
+    // =====================================
+    // 5. STORE DATA COMPARATOR
+    // =====================================
+
+    // Store data shares the RS2 operand bank.
+    // Reuse the existing comparison result.
+
+    assign store_data_changed = rs2_changed;
+
+    // =====================================
+    // 6. PACKED DATA CHANGE MASK
+    // =====================================
+
+    assign data_change_mask = {
+
+        rs1_changed,         // Bit 8
+        rs2_changed,         // Bit 7
+        imm_changed,         // Bit 6
+        pc_changed,          // Bit 5
+        rd_changed,          // Bit 4
+
+        1'b1,                // Bit 3: ALU
+        1'b1,                // Bit 2: Branch
+        1'b1,                // Bit 1: Memory
+
+        store_data_changed   // Bit 0
+
+    };
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/icg_cell.sv
+========================================
+
+module icg_cell (
+
+    input  logic clk,
+    input  logic en,
+    input  logic test_en,
+
+    output logic gclk
+
+);
+
+    // Internal latched clock enable
+    logic en_latched;
+
+    // Low-level-sensitive latch
+    // Enable can change only while clk is LOW.
+    always_latch begin
+
+        if (!clk)
+            en_latched <= en | test_en;
+
+    end
+
+    // Gated clock generation
+    assign gclk = clk & en_latched;
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/operand_isolation_unit.sv
+========================================
+
+module operand_isolation_unit (
+
+    // Mode control from APMU
+    input logic isolation_en,
+
+    // EX-stage qualification
+    input logic ex_valid,
+    input logic ex_illegal,
+
+    input logic [8:0] ex_resource_mask,
+
+    // ALU inputs after operand selection
+    input logic [31:0] alu_a_in,
+    input logic [31:0] alu_b_in,
+    input logic [3:0] alu_ctrl_in,
+
+    // Branch unit inputs
+    input logic [31:0] branch_rs1_in,
+    input logic [31:0] branch_rs2_in,
+    input logic [31:0] branch_pc_in,
+    input logic [31:0] branch_imm_in,
+    input logic [2:0] branch_funct3_in,
+
+    // Data memory inputs
+    input logic [31:0] mem_addr_in,
+    input logic [31:0] store_data_in,
+
+    // Isolated ALU inputs
+    output logic [31:0] alu_a_out,
+    output logic [31:0] alu_b_out,
+    output logic [3:0] alu_ctrl_out,
+
+    // Isolated branch inputs
+    output logic [31:0] branch_rs1_out,
+    output logic [31:0] branch_rs2_out,
+    output logic [31:0] branch_pc_out,
+    output logic [31:0] branch_imm_out,
+    output logic [2:0] branch_funct3_out,
+
+    // Isolated memory inputs
+    output logic [31:0] mem_addr_out,
+    output logic [31:0] store_data_out,
+
+    // Resource activity diagnostics
+    output logic alu_active,
+    output logic branch_active,
+    output logic mem_active,
+    output logic store_active,
+
+    // Isolation diagnostics
+    output logic [3:0] isolated_mask
+
+);
+
+    logic ex_legal_valid;
+
+    // =====================================
+    // 1. EXECUTION QUALIFICATION
+    // =====================================
+
+    assign ex_legal_valid =
+
+        ex_valid && !ex_illegal;
+
+    // =====================================
+    // 2. RESOURCE ACTIVITY DETECTION
+    // =====================================
+
+    assign alu_active =
+
+        ex_legal_valid &&
+        ex_resource_mask[3];
+
+    assign branch_active =
+
+        ex_legal_valid &&
+        ex_resource_mask[2];
+
+    assign mem_active =
+
+        ex_legal_valid &&
+        ex_resource_mask[1];
+
+    assign store_active =
+
+        mem_active &&
+        ex_resource_mask[0];
+
+    // =====================================
+    // 3. ALU OPERAND ISOLATION
+    // =====================================
+
+    assign alu_a_out =
+
+        (!isolation_en || alu_active) ?
+
+        alu_a_in : 32'd0;
+
+    assign alu_b_out =
+
+        (!isolation_en || alu_active) ?
+
+        alu_b_in : 32'd0;
+
+    assign alu_ctrl_out =
+
+        (!isolation_en || alu_active) ?
+
+        alu_ctrl_in : 4'd0;
+
+    // =====================================
+    // 4. BRANCH OPERAND ISOLATION
+    // =====================================
+
+    assign branch_rs1_out =
+
+        (!isolation_en || branch_active) ?
+
+        branch_rs1_in : 32'd0;
+
+    assign branch_rs2_out =
+
+        (!isolation_en || branch_active) ?
+
+        branch_rs2_in : 32'd0;
+
+    assign branch_pc_out =
+
+        (!isolation_en || branch_active) ?
+
+        branch_pc_in : 32'd0;
+
+    assign branch_imm_out =
+
+        (!isolation_en || branch_active) ?
+
+        branch_imm_in : 32'd0;
+
+    assign branch_funct3_out =
+
+        (!isolation_en || branch_active) ?
+
+        branch_funct3_in : 3'd0;
+
+    // =====================================
+    // 5. MEMORY ADDRESS ISOLATION
+    // =====================================
+
+    assign mem_addr_out =
+
+        (!isolation_en || mem_active) ?
+
+        mem_addr_in : 32'd0;
+
+    // =====================================
+    // 6. STORE DATA ISOLATION
+    // =====================================
+
+    assign store_data_out =
+
+        (!isolation_en || store_active) ?
+
+        store_data_in : 32'd0;
+
+    // =====================================
+    // 7. ISOLATION STATUS
+    // =====================================
+
+    // Bit 3 = ALU
+    // Bit 2 = Branch
+    // Bit 1 = Memory address
+    // Bit 0 = Store data
+
+    assign isolated_mask =
+
+        isolation_en ?
+
+        {
+
+            !alu_active,
+            !branch_active,
+            !mem_active,
+            !store_active
+
+        } : 4'b0000;
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/resource_decoder.sv
+========================================
+
+module resource_decoder (
+
+    input  logic [31:0] instruction,
+    input  logic        id_valid,
+    input  logic        id_illegal,
+
+    output logic rs1_required,
+    output logic rs2_required,
+    output logic imm_required,
+    output logic pc_required,
+    output logic rd_required,
+
+    output logic alu_required,
+    output logic branch_required,
+    output logic mem_required,
+    output logic store_data_required,
+
+    output logic [8:0] resource_mask
+
+);
+
+    // RV32I opcode definitions
+
+    localparam logic [6:0] OP_R      = 7'h33;
+    localparam logic [6:0] OP_I      = 7'h13;
+    localparam logic [6:0] OP_LOAD   = 7'h03;
+    localparam logic [6:0] OP_STORE  = 7'h23;
+    localparam logic [6:0] OP_BRANCH = 7'h63;
+    localparam logic [6:0] OP_LUI    = 7'h37;
+    localparam logic [6:0] OP_AUIPC  = 7'h17;
+    localparam logic [6:0] OP_JAL    = 7'h6F;
+    localparam logic [6:0] OP_JALR   = 7'h67;
+
+    localparam logic [31:0] NOP =
+        32'h00000013;
+
+    logic [6:0] opcode;
+    logic [4:0] rd_addr;
+
+    assign opcode  = instruction[6:0];
+    assign rd_addr = instruction[11:7];
+
+    // =====================================
+    // RESOURCE USAGE DECODING
+    // =====================================
+
+    always_comb begin
+
+        // Default: no resource required
+
+        rs1_required        = 1'b0;
+        rs2_required        = 1'b0;
+        imm_required        = 1'b0;
+        pc_required         = 1'b0;
+        rd_required         = 1'b0;
+
+        alu_required        = 1'b0;
+        branch_required     = 1'b0;
+        mem_required        = 1'b0;
+        store_data_required = 1'b0;
+
+        // Decode only valid, legal,
+        // non-NOP instructions.
+
+        if (id_valid && !id_illegal &&
+            instruction != NOP) begin
+
+            case (opcode)
+
+                // R-type arithmetic
+
+                OP_R: begin
+
+                    rs1_required = 1'b1;
+                    rs2_required = 1'b1;
+                    rd_required  = (rd_addr != 5'd0);
+                    alu_required = 1'b1;
+
+                end
+
+                // I-type arithmetic
+
+                OP_I: begin
+
+                    rs1_required = 1'b1;
+                    imm_required = 1'b1;
+                    rd_required  = (rd_addr != 5'd0);
+                    alu_required = 1'b1;
+
+                end
+
+                // Load instructions
+
+                OP_LOAD: begin
+
+                    rs1_required = 1'b1;
+                    imm_required = 1'b1;
+                    rd_required  = (rd_addr != 5'd0);
+
+                    alu_required = 1'b1;
+                    mem_required = 1'b1;
+
+                end
+
+                // Store instructions
+
+                OP_STORE: begin
+
+                    rs1_required        = 1'b1;
+                    rs2_required        = 1'b1;
+                    imm_required        = 1'b1;
+
+                    alu_required        = 1'b1;
+                    mem_required        = 1'b1;
+                    store_data_required = 1'b1;
+
+                end
+
+                // Conditional branch instructions
+
+                OP_BRANCH: begin
+
+                    rs1_required    = 1'b1;
+                    rs2_required    = 1'b1;
+                    imm_required    = 1'b1;
+                    pc_required     = 1'b1;
+                    branch_required = 1'b1;
+
+                end
+
+                // Load upper immediate
+
+                OP_LUI: begin
+
+                    imm_required = 1'b1;
+                    rd_required  = (rd_addr != 5'd0);
+
+                end
+
+                // Add upper immediate to PC
+
+                OP_AUIPC: begin
+
+                    imm_required = 1'b1;
+                    pc_required  = 1'b1;
+                    rd_required  = (rd_addr != 5'd0);
+                    alu_required = 1'b1;
+
+                end
+
+                // Jump and link
+
+                OP_JAL: begin
+
+                    imm_required    = 1'b1;
+                    pc_required     = 1'b1;
+                    rd_required     = (rd_addr != 5'd0);
+                    branch_required = 1'b1;
+
+                end
+
+                // Jump and link register
+
+                OP_JALR: begin
+
+                    rs1_required    = 1'b1;
+                    imm_required    = 1'b1;
+                    rd_required     = (rd_addr != 5'd0);
+                    pc_required     = (rd_addr != 5'd0);
+                    branch_required = 1'b1;
+
+                end
+
+                default: begin
+
+                    // Unsupported opcode:
+                    // retain zero resource usage.
+
+                end
+
+            endcase
+
+        end
+
+    end
+
+    // =====================================
+    // PACKED RESOURCE MASK
+    // =====================================
+
+    assign resource_mask = {
+
+        rs1_required,
+        rs2_required,
+        imm_required,
+        pc_required,
+        rd_required,
+        alu_required,
+        branch_required,
+        mem_required,
+        store_data_required
+
+    };
+
+endmodule
+
+
+
+========================================
+FILE: rtl/low_power/resource_liveness_controller.sv
+========================================
+
+module resource_liveness_controller (
+
+    input  logic rst_n,
+
+    // ID-stage information
+    input  logic id_valid,
+    input  logic id_illegal,
+    input  logic id_advance,
+
+    input  logic id_ex_stall,
+    input  logic id_ex_flush,
+
+    input  logic [8:0] id_resource_mask,
+
+    // EX-stage information
+    input  logic ex_valid,
+    input  logic ex_illegal,
+    input  logic ex_done,
+
+    input  logic [8:0] ex_resource_mask,
+
+    // Outstanding operation requirements
+    input  logic [8:0] pending_resource_mask,
+
+    // Mandatory sequential updates
+    input  logic [8:0] mandatory_update_mask,
+
+    // Resource liveness outputs
+    output logic id_update_allowed,
+
+    output logic [8:0] id_update_mask,
+    output logic [8:0] ex_active_mask,
+
+    output logic ex_busy,
+
+    output logic [8:0] mandatory_mask,
+    output logic [8:0] resource_live_mask
+
+);
+
+    // =====================================
+    // 1. ID-STAGE UPDATE AUTHORIZATION
+    // =====================================
+
+    assign id_update_allowed =
+
+        rst_n          &&
+        id_valid       &&
+        !id_illegal    &&
+        id_advance     &&
+        !id_ex_stall   &&
+        !id_ex_flush;
+
+    // =====================================
+    // 2. ID RESOURCE UPDATE MASK
+    // =====================================
+
+    assign id_update_mask =
+
+        id_update_allowed
+        ? id_resource_mask
+        : 9'b000000000;
+
+    // =====================================
+    // 3. EX-STAGE RESOURCE ACTIVITY
+    // =====================================
+
+    always_comb begin
+
+        ex_active_mask = 9'b000000000;
+
+        if (rst_n) begin
+
+            // Preserve resources belonging
+            // to the current EX instruction.
+
+            if (ex_valid && !ex_illegal)
+
+                ex_active_mask =
+                    ex_resource_mask;
+
+            // Preserve outstanding operations
+            // independently of younger ID state.
+
+            ex_active_mask =
+
+                ex_active_mask |
+                pending_resource_mask;
+
+        end
+
+    end
+
+    // =====================================
+    // 4. EXECUTION BUSY STATUS
+    // =====================================
+
+    assign ex_busy =
+
+        rst_n && (
+
+            (ex_valid && !ex_done) ||
+
+            (|pending_resource_mask)
+
+        );
+
+    // =====================================
+    // 5. MANDATORY RESOURCE UPDATES
+    // =====================================
+
+    assign mandatory_mask =
+
+        rst_n
+        ? mandatory_update_mask
+        : 9'b000000000;
+
+    // =====================================
+    // 6. COMBINED RESOURCE ACTIVITY
+    // =====================================
+
+    // For monitoring and activity analysis.
+    // Do not directly use as a clock enable.
+
+    assign resource_live_mask =
+
+        id_update_mask |
+        ex_active_mask |
+        mandatory_mask;
+
+endmodule
+
+
+
+========================================
+FILE: rtl/pipeline/id_ex_partitioned.sv
+========================================
+
+module id_ex_partitioned (
+
+    input logic clk,
+    input logic rst_n,
+
+    input logic stall,
+    input logic flush,
+
+    // Independent payload bank enables
+    input logic rs1_en,
+    input logic rs2_en,
+    input logic imm_en,
+    input logic rd_en,
+
+    input logic rs1_clk,
+    input logic rs2_clk,
+    input logic imm_clk,
+    input logic rd_clk,
+
+    // ID-stage metadata
+    input logic id_valid,
+    input logic id_illegal,
+    input logic [8:0] id_resource_mask,
+    input logic [31:0] id_pc,
+    input logic [31:0] id_pc_plus4,
+    input logic [31:0] id_instruction,
+
+    // ID-stage payload
+    input logic [31:0] id_rs1_data,
+    input logic [31:0] id_rs2_data,
+    input logic [31:0] id_imm,
+
+    input logic [4:0] id_rs1_addr,
+    input logic [4:0] id_rs2_addr,
+    input logic [4:0] id_rd_addr,
+
+    // ID-stage control
+    input logic [3:0] id_alu_ctrl,
+    input logic [2:0] id_funct3,
+
+    input logic id_reg_write,
+    input logic id_mem_read,
+    input logic id_mem_write,
+    input logic id_branch,
+    input logic id_jump,
+    input logic id_jalr,
+
+    input logic [1:0] id_src_a_sel,
+    input logic id_src_b_sel,
+
+    input logic [1:0] id_wb_sel,
+    input logic [1:0] id_mem_size,
+    input logic id_load_unsigned,
+
+    // EX-stage metadata
+    output logic ex_valid,
+    output logic ex_illegal,
+    output logic [8:0] ex_resource_mask,
+
+    output logic [31:0] ex_pc,
+    output logic [31:0] ex_pc_plus4,
+    output logic [31:0] ex_instruction,
+
+    // EX-stage payload
+    output logic [31:0] ex_rs1_data,
+    output logic [31:0] ex_rs2_data,
+    output logic [31:0] ex_imm,
+
+    output logic [4:0] ex_rs1_addr,
+    output logic [4:0] ex_rs2_addr,
+    output logic [4:0] ex_rd_addr,
+
+    // EX-stage control
+    output logic [3:0] ex_alu_ctrl,
+    output logic [2:0] ex_funct3,
+
+    output logic ex_reg_write,
+    output logic ex_mem_read,
+    output logic ex_mem_write,
+    output logic ex_branch,
+    output logic ex_jump,
+    output logic ex_jalr,
+
+    output logic [1:0] ex_src_a_sel,
+    output logic ex_src_b_sel,
+
+    output logic [1:0] ex_wb_sel,
+    output logic [1:0] ex_mem_size,
+    output logic ex_load_unsigned
+
+);
+
+    localparam logic [31:0] NOP =
+        32'h00000013;
+
+    logic payload_capture;
+
+    // =====================================
+    // 1. COMMON PAYLOAD AUTHORIZATION
+    // =====================================
+
+    assign payload_capture =
+
+        rst_n       &&
+        id_valid    &&
+        !id_illegal &&
+        !stall      &&
+        !flush;
+
+    // =====================================
+    // 2. RS1 OPERAND BANK
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+
+            ex_rs1_data <= 32'd0;
+
+        else if (rs1_en && payload_capture)
+
+            ex_rs1_data <= id_rs1_data;
+
+    end
+
+    // =====================================
+    // 3. RS2 / STORE DATA BANK
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+
+            ex_rs2_data <= 32'd0;
+
+        else if ( rs2_en && payload_capture)
+
+            ex_rs2_data <= id_rs2_data;
+
+    end
+
+    // =====================================
+    // 4. IMMEDIATE BANK
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+
+            ex_imm <= 32'd0;
+
+        else if (imm_en && payload_capture)
+
+            ex_imm <= id_imm;
+
+    end
+
+    // =====================================
+    // 5. DESTINATION REGISTER BANK
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+
+            ex_rd_addr <= 5'd0;
+
+        else if (rd_en && payload_capture)
+
+            ex_rd_addr <= id_rd_addr;
+
+    end
+
+    // =====================================
+    // 6. ESSENTIAL METADATA BUBBLE
+    // =====================================
+
+    task automatic insert_bubble();
+
+        ex_valid       <= 1'b0;
+        ex_illegal     <= 1'b0;
+
+        ex_pc          <= 32'd0;
+        ex_pc_plus4    <= 32'd0;
+        ex_instruction <= NOP;
+
+        ex_rs1_addr    <= 5'd0;
+        ex_rs2_addr    <= 5'd0;
+
+        ex_alu_ctrl    <= 4'd0;
+        ex_funct3      <= 3'd0;
+
+        ex_reg_write   <= 1'b0;
+        ex_mem_read    <= 1'b0;
+        ex_mem_write   <= 1'b0;
+        ex_branch      <= 1'b0;
+        ex_jump        <= 1'b0;
+        ex_jalr        <= 1'b0;
+	
+	ex_resource_mask <= 9'b0;
+        ex_src_a_sel   <= 2'd0;
+        ex_src_b_sel   <= 1'b0;
+
+        ex_wb_sel      <= 2'd0;
+        ex_mem_size    <= 2'd2;
+
+        ex_load_unsigned <= 1'b0;
+
+    endtask
+
+    // =====================================
+    // 7. ESSENTIAL METADATA AND CONTROL
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            insert_bubble();
+
+        end
+        else if (flush) begin
+
+            insert_bubble();
+
+        end
+        else if (stall) begin
+
+            // Retain current metadata.
+
+        end
+        else if (!id_valid) begin
+
+            insert_bubble();
+
+        end
+        else begin
+
+            ex_valid   <= id_valid;
+            ex_illegal <= id_illegal;
+
+            ex_pc          <= id_pc;
+            ex_pc_plus4    <= id_pc_plus4;
+            ex_instruction <= id_instruction;
+
+            ex_rs1_addr <= id_rs1_addr;
+            ex_rs2_addr <= id_rs2_addr;
+
+            ex_alu_ctrl <= id_alu_ctrl;
+            ex_funct3   <= id_funct3;
+
+            // Illegal instructions must not
+            // generate architectural side effects.
+
+            ex_reg_write <=
+                id_reg_write && !id_illegal && (id_rd_addr != 5'd0);
+
+            ex_mem_read <=
+                id_mem_read && !id_illegal;
+
+            ex_mem_write <=
+                id_mem_write && !id_illegal;
+
+            ex_branch <=
+                id_branch && !id_illegal;
+
+            ex_jump <=
+                id_jump && !id_illegal;
+
+            ex_jalr <=
+                id_jalr && !id_illegal;
+
+            ex_src_a_sel <= id_src_a_sel;
+            ex_src_b_sel <= id_src_b_sel;
+
+            ex_wb_sel   <= id_wb_sel;
+            ex_mem_size <= id_mem_size;
+
+            ex_load_unsigned <=
+                id_load_unsigned;
+	    
+             ex_resource_mask <= id_illegal ? 9'b0 : id_resource_mask;
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/pipeline/id_ex_reg.sv
+========================================
+
+module id_ex_reg (
+
+    // Clock and reset
+    input logic clk,
+    input logic rst_n,
+
+    // Pipeline control
+    input logic stall,
+    input logic flush,
+
+    // Decode-stage metadata
+    input logic        id_valid,
+    input logic        id_illegal,
+    input logic [31:0] id_pc,
+    input logic [31:0] id_pc_plus4,
+    input logic [31:0] id_instruction,
+
+    // Register operands
+    input logic [31:0] id_rs1_data,
+    input logic [31:0] id_rs2_data,
+    input logic [31:0] id_imm,
+
+    // Register addresses
+    input logic [4:0] id_rs1_addr,
+    input logic [4:0] id_rs2_addr,
+    input logic [4:0] id_rd_addr,
+
+    // ALU and branch control
+    input logic [3:0] id_alu_ctrl,
+    input logic [2:0] id_funct3,
+
+    // Main control signals
+    input logic id_reg_write,
+    input logic id_mem_read,
+    input logic id_mem_write,
+    input logic id_branch,
+    input logic id_jump,
+    input logic id_jalr,
+
+    // Multiplexer control
+    input logic [1:0] id_src_a_sel,
+    input logic       id_src_b_sel,
+    input logic [1:0] id_wb_sel,
+
+    // Memory control
+    input logic [1:0] id_mem_size,
+    input logic       id_load_unsigned,
+
+    // Execute-stage metadata
+    output logic        ex_valid,
+    output logic        ex_illegal,
+    output logic [31:0] ex_pc,
+    output logic [31:0] ex_pc_plus4,
+    output logic [31:0] ex_instruction,
+
+    // Execute-stage operands
+    output logic [31:0] ex_rs1_data,
+    output logic [31:0] ex_rs2_data,
+    output logic [31:0] ex_imm,
+
+    // Execute-stage register addresses
+    output logic [4:0] ex_rs1_addr,
+    output logic [4:0] ex_rs2_addr,
+    output logic [4:0] ex_rd_addr,
+
+    // Execute-stage ALU and branch control
+    output logic [3:0] ex_alu_ctrl,
+    output logic [2:0] ex_funct3,
+
+    // Execute-stage main control
+    output logic ex_reg_write,
+    output logic ex_mem_read,
+    output logic ex_mem_write,
+    output logic ex_branch,
+    output logic ex_jump,
+    output logic ex_jalr,
+
+    // Execute-stage mux control
+    output logic [1:0] ex_src_a_sel,
+    output logic       ex_src_b_sel,
+    output logic [1:0] ex_wb_sel,
+
+    // Execute-stage memory control
+    output logic [1:0] ex_mem_size,
+    output logic       ex_load_unsigned
+
+);
+
+    localparam logic [31:0] NOP =
+        32'h00000013;
+
+    // Deterministic bubble contents
+    // Used for reset, flush and invalid input
+    task automatic insert_bubble;
+
+        ex_valid         <= 1'b0;
+        ex_illegal       <= 1'b0;
+
+        ex_pc            <= 32'd0;
+        ex_pc_plus4      <= 32'd0;
+        ex_instruction   <= NOP;
+
+        ex_rs1_data      <= 32'd0;
+        ex_rs2_data      <= 32'd0;
+        ex_imm           <= 32'd0;
+
+        ex_rs1_addr      <= 5'd0;
+        ex_rs2_addr      <= 5'd0;
+        ex_rd_addr       <= 5'd0;
+
+        ex_alu_ctrl      <= 4'd0;
+        ex_funct3        <= 3'd0;
+
+        ex_reg_write     <= 1'b0;
+        ex_mem_read      <= 1'b0;
+        ex_mem_write     <= 1'b0;
+        ex_branch        <= 1'b0;
+        ex_jump          <= 1'b0;
+        ex_jalr          <= 1'b0;
+
+        ex_src_a_sel     <= 2'd0;
+        ex_src_b_sel     <= 1'b0;
+        ex_wb_sel        <= 2'd0;
+
+        ex_mem_size      <= 2'd2;
+        ex_load_unsigned <= 1'b0;
+
+    endtask
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        // Priority 1: Reset
+        if (!rst_n) begin
+
+            insert_bubble();
+
+        end
+
+        // Priority 2: Flush
+        else if (flush) begin
+
+            insert_bubble();
+
+        end
+
+        // Priority 3: Stall
+        else if (stall) begin
+
+            // Retain previous execution-stage state
+
+        end
+
+        // Priority 4: Invalid decode entry
+        else if (!id_valid) begin
+
+            insert_bubble();
+
+        end
+
+        // Priority 5: Valid instruction transfer
+        else begin
+
+            ex_valid       <= id_valid;
+            ex_illegal     <= id_illegal;
+
+            ex_pc          <= id_pc;
+            ex_pc_plus4    <= id_pc_plus4;
+            ex_instruction <= id_instruction;
+
+            ex_rs1_data    <= id_rs1_data;
+            ex_rs2_data    <= id_rs2_data;
+            ex_imm         <= id_imm;
+
+            ex_rs1_addr    <= id_rs1_addr;
+            ex_rs2_addr    <= id_rs2_addr;
+            ex_rd_addr     <= id_rd_addr;
+
+            ex_alu_ctrl    <= id_alu_ctrl;
+            ex_funct3      <= id_funct3;
+
+            ex_src_a_sel   <= id_src_a_sel;
+            ex_src_b_sel   <= id_src_b_sel;
+            ex_wb_sel      <= id_wb_sel;
+
+            ex_mem_size      <= id_mem_size;
+            ex_load_unsigned <= id_load_unsigned;
+
+            // Prevent side effects from illegal instructions
+            ex_reg_write <= id_reg_write && !id_illegal;
+            ex_mem_read  <= id_mem_read  && !id_illegal;
+            ex_mem_write <= id_mem_write && !id_illegal;
+
+            ex_branch    <= id_branch && !id_illegal;
+            ex_jump      <= id_jump   && !id_illegal;
+            ex_jalr      <= id_jalr   && !id_illegal;
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/pipeline/if_id_reg.sv
+========================================
+
+module if_id_reg (
+
+    // Clock and reset
+    input  logic        clk,
+    input  logic        rst_n,
+
+    // Pipeline control
+    input  logic        stall,
+    input  logic        flush,
+
+    // Instruction Fetch stage inputs
+    input  logic        if_valid,
+    input  logic [31:0] if_pc,
+    input  logic [31:0] if_pc_plus4,
+    input  logic [31:0] if_instruction,
+
+    // Instruction Decode stage outputs
+    output logic        id_valid,
+    output logic [31:0] id_pc,
+    output logic [31:0] id_pc_plus4,
+    output logic [31:0] id_instruction
+
+);
+
+    // RISC-V canonical NOP
+    localparam logic [31:0] NOP =
+        32'h00000013;
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        // Priority 1: Asynchronous reset
+        if (!rst_n) begin
+
+            id_valid       <= 1'b0;
+            id_pc          <= 32'd0;
+            id_pc_plus4    <= 32'd0;
+            id_instruction <= NOP;
+
+        end
+
+        // Priority 2: Pipeline flush
+        else if (flush) begin
+
+            id_valid       <= 1'b0;
+            id_pc          <= 32'd0;
+            id_pc_plus4    <= 32'd0;
+            id_instruction <= NOP;
+
+        end
+
+        // Priority 3: Stall
+        // No assignments: retain register contents
+        else if (stall) begin
+
+            // Hold previous pipeline state
+
+        end
+
+        // Priority 4: Normal pipeline transfer
+        else begin
+
+            if (if_valid) begin
+
+                id_valid       <= 1'b1;
+                id_pc          <= if_pc;
+                id_pc_plus4    <= if_pc_plus4;
+                id_instruction <= if_instruction;
+
+            end
+
+            // Invalid fetch: insert bubble
+            else begin
+
+                id_valid       <= 1'b0;
+                id_pc          <= 32'd0;
+                id_pc_plus4    <= 32'd0;
+                id_instruction <= NOP;
+
+            end
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/riscv_core_baseline.sv
+========================================
+
+module riscv_core_baseline #(
+
+    parameter logic [31:0] RESET_PC = 32'h00000000,
+    parameter int IMEM_DEPTH = 1024,
+    parameter int DMEM_BYTES = 4096,
+    parameter string INIT_FILE = ""
+
+)(
+
+    input logic clk,
+    input logic rst_n,
+    input logic halt_req,
+
+    output logic halted,
+    output logic fault_halted,
+
+    output logic [31:0] current_pc,
+
+    // Architectural retirement interface
+    output logic retire_valid,
+    output logic [63:0] retire_order,
+    output logic [31:0] retire_pc,
+    output logic [31:0] retire_instr,
+    output logic [31:0] retire_next_pc,
+
+    output logic retire_reg_write,
+    output logic [4:0] retire_rd,
+    output logic [31:0] retire_rd_data,
+
+    output logic retire_mem_read,
+    output logic retire_mem_write,
+    output logic [31:0] retire_mem_addr,
+    output logic [31:0] retire_mem_wdata,
+    output logic [31:0] retire_mem_rdata,
+
+    output logic [3:0] retire_mem_rmask,
+    output logic [3:0] retire_mem_wmask,
+
+    // Performance counters
+    output logic [63:0] cycle_count,
+    output logic [63:0] instruction_count,
+    output logic [63:0] stall_count,
+    output logic [63:0] redirect_count
+
+);
+
+    // =====================================
+    // INSTRUCTION FETCH SIGNALS
+    // =====================================
+
+    logic [31:0] if_pc;
+    logic [31:0] if_pc_plus4;
+    logic [31:0] if_instruction;
+    logic if_addr_error;
+
+    // =====================================
+    // INSTRUCTION DECODE SIGNALS
+    // =====================================
+
+    logic id_valid;
+    logic [31:0] id_pc;
+    logic [31:0] id_instruction;
+    logic id_fetch_error;
+
+    logic [6:0] id_opcode;
+    logic [2:0] id_funct3;
+    logic [6:0] id_funct7;
+
+    logic [4:0] id_rs1;
+    logic [4:0] id_rs2;
+    logic [4:0] id_rd;
+
+    logic [31:0] rf_rs1_data;
+    logic [31:0] rf_rs2_data;
+
+    logic [31:0] id_rs1_data;
+    logic [31:0] id_rs2_data;
+    logic [31:0] id_imm;
+
+    logic id_rs1_required;
+    logic id_rs2_required;
+
+    logic [3:0] id_alu_ctrl;
+    logic id_alu_illegal;
+    logic id_illegal;
+
+    logic id_reg_write;
+    logic id_mem_read;
+    logic id_mem_write;
+    logic id_branch;
+    logic id_jump;
+    logic id_jalr;
+
+    logic [2:0] id_imm_sel;
+    logic [1:0] id_src_a_sel;
+    logic id_src_b_sel;
+    logic [1:0] id_wb_sel;
+    logic [1:0] id_mem_size;
+    logic id_load_unsigned;
+
+    // =====================================
+    // EXECUTION STAGE SIGNALS
+    // =====================================
+
+    logic ex_valid;
+
+    logic [31:0] ex_pc;
+    logic [31:0] ex_instruction;
+
+    logic [31:0] ex_rs1_data;
+    logic [31:0] ex_rs2_data;
+    logic [31:0] ex_imm;
+
+    logic [4:0] ex_rd;
+    logic [2:0] ex_funct3;
+
+    logic [3:0] ex_alu_ctrl;
+
+    logic ex_reg_write;
+    logic ex_mem_read;
+    logic ex_mem_write;
+    logic ex_branch;
+    logic ex_jump;
+    logic ex_jalr;
+
+    logic [1:0] ex_src_a_sel;
+    logic ex_src_b_sel;
+    logic [1:0] ex_wb_sel;
+    logic [1:0] ex_mem_size;
+    logic ex_load_unsigned;
+
+    logic ex_decode_error;
+    logic ex_fetch_error;
+
+    logic [31:0] ex_operand_a;
+    logic [31:0] ex_operand_b;
+    logic [31:0] ex_alu_result;
+    logic ex_alu_zero;
+
+    logic [31:0] ex_pc_plus4;
+
+    logic [31:0] ex_mem_rdata;
+    logic ex_mem_error;
+
+    logic ex_branch_taken;
+    logic ex_redirect_valid;
+    logic [31:0] ex_redirect_pc;
+
+    logic ex_target_misaligned;
+    logic ex_branch_illegal;
+
+    logic ex_ready;
+    logic ex_fault;
+
+    // =====================================
+    // WRITEBACK SIGNALS
+    // =====================================
+
+    logic wb_write_en;
+    logic [31:0] wb_write_data;
+
+    logic ex_result_ready;
+
+    // =====================================
+    // HAZARD CONTROL SIGNALS
+    // =====================================
+
+    logic pc_stall;
+
+    logic if_id_stall;
+    logic if_id_flush;
+
+    logic id_ex_stall;
+    logic id_ex_flush;
+
+    logic dependency_stall;
+    logic redirect_accept;
+    logic ex_commit;
+    logic id_advance;
+    logic fetch_accept;
+    logic fault_accept;
+    logic pipeline_stall;
+
+    logic [3:0] mem_access_mask;
+
+    // =====================================
+    // PROCESSOR STATUS
+    // =====================================
+
+    assign halted = halt_req || fault_halted;
+
+    assign current_pc = if_pc;
+
+    // Current memory implementation has
+    // asynchronous reads and single-cycle writes.
+    assign ex_ready = 1'b1;
+
+    assign ex_result_ready =
+        ex_valid && ex_ready && !ex_fault;
+
+    // =====================================
+    // STAGE 1: INSTRUCTION FETCH
+    // =====================================
+
+    program_counter #(
+        .RESET_PC(RESET_PC)
+    ) u_pc (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .stall(pc_stall),
+
+        .redirect_valid(redirect_accept),
+        .redirect_pc(ex_redirect_pc),
+
+        .pc(if_pc),
+        .pc_plus4(if_pc_plus4)
+
+    );
+
+    instruction_memory #(
+
+        .MEM_DEPTH(IMEM_DEPTH),
+        .BASE_ADDR(RESET_PC),
+        .INIT_FILE(INIT_FILE)
+
+    ) u_imem (
+
+        .addr(if_pc),
+        .instruction(if_instruction),
+        .addr_error(if_addr_error)
+
+    );
+
+    // =====================================
+    // IF/ID PIPELINE REGISTER
+    //
+    // Reference integration implementation.
+    // Replace with Module 11 after matching
+    // its exact port names and semantics.
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            id_valid       <= 1'b0;
+            id_pc          <= 32'd0;
+            id_instruction <= 32'h00000013;
+            id_fetch_error <= 1'b0;
+
+        end
+        else if (if_id_flush) begin
+
+            id_valid       <= 1'b0;
+            id_pc          <= 32'd0;
+            id_instruction <= 32'h00000013;
+            id_fetch_error <= 1'b0;
+
+        end
+        else if (!if_id_stall) begin
+
+            id_valid       <= fetch_accept;
+            id_pc          <= if_pc;
+            id_instruction <= if_instruction;
+            id_fetch_error <= if_addr_error;
+
+        end
+
+    end
+
+    // =====================================
+    // STAGE 2: INSTRUCTION DECODE
+    // =====================================
+
+    assign id_opcode = id_instruction[6:0];
+    assign id_rd     = id_instruction[11:7];
+    assign id_funct3 = id_instruction[14:12];
+    assign id_rs1    = id_instruction[19:15];
+    assign id_rs2    = id_instruction[24:20];
+    assign id_funct7 = id_instruction[31:25];
+
+    alu_control u_alu_control (
+
+        .opcode(id_opcode),
+        .funct3(id_funct3),
+        .funct7(id_funct7),
+
+        .alu_ctrl(id_alu_ctrl),
+        .illegal(id_alu_illegal)
+
+    );
+
+    control_unit u_control (
+
+        .opcode(id_opcode),
+        .funct3(id_funct3),
+        .alu_illegal(id_alu_illegal),
+
+        .reg_write(id_reg_write),
+        .mem_read(id_mem_read),
+        .mem_write(id_mem_write),
+
+        .branch(id_branch),
+        .jump(id_jump),
+        .jalr(id_jalr),
+
+        .imm_sel(id_imm_sel),
+
+        .src_a_sel(id_src_a_sel),
+        .src_b_sel(id_src_b_sel),
+
+        .wb_sel(id_wb_sel),
+
+        .mem_size(id_mem_size),
+        .load_unsigned(id_load_unsigned),
+
+        .illegal(id_illegal)
+
+    );
+
+    immediate_generator u_imm (
+
+        .instruction(id_instruction),
+        .imm_sel(id_imm_sel),
+        .imm_out(id_imm)
+
+    );
+
+    register_file u_rf (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .write_en(wb_write_en),
+
+        .rs1_addr(id_rs1),
+        .rs2_addr(id_rs2),
+
+        .rd_addr(ex_rd),
+        .write_data(wb_write_data),
+
+        .rs1_data(rf_rs1_data),
+        .rs2_data(rf_rs2_data)
+
+    );
+
+    // =====================================
+    // BASIC OPERAND USAGE DECODER
+    //
+    // Functional dependency information.
+    // Not the proposed adaptive PMU.
+    // =====================================
+
+    always_comb begin
+
+        id_rs1_required = 1'b0;
+        id_rs2_required = 1'b0;
+
+        if (id_valid &&
+            !id_illegal &&
+            !id_fetch_error) begin
+
+            case (id_opcode)
+
+                7'h33, 7'h23, 7'h63: begin
+                    id_rs1_required = 1'b1;
+                    id_rs2_required = 1'b1;
+                end
+
+                7'h13, 7'h03, 7'h67: begin
+                    id_rs1_required = 1'b1;
+                end
+
+                default: begin
+                    id_rs1_required = 1'b0;
+                    id_rs2_required = 1'b0;
+                end
+
+            endcase
+
+        end
+
+    end
+
+    // =====================================
+    // FORWARDING LOGIC
+    //
+    // Reference implementation for Module 13.
+    // =====================================
+
+    always_comb begin
+
+        id_rs1_data = rf_rs1_data;
+        id_rs2_data = rf_rs2_data;
+
+        dependency_stall = 1'b0;
+
+        if (id_valid &&
+            ex_valid &&
+            ex_reg_write &&
+            !ex_fault &&
+            (ex_rd != 5'd0)) begin
+
+            if (id_rs1_required &&
+                (id_rs1 == ex_rd)) begin
+
+                if (ex_result_ready)
+                    id_rs1_data = wb_write_data;
+                else
+                    dependency_stall = 1'b1;
+
+            end
+
+            if (id_rs2_required &&
+                (id_rs2 == ex_rd)) begin
+
+                if (ex_result_ready)
+                    id_rs2_data = wb_write_data;
+                else
+                    dependency_stall = 1'b1;
+
+            end
+
+        end
+
+    end
+
+    // =====================================
+    // ID/EX PIPELINE REGISTER
+    //
+    // Reference integration implementation.
+    // Replace with Module 12 after checking
+    // its exact interface.
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            ex_valid         <= 1'b0;
+            ex_pc            <= 32'd0;
+            ex_instruction   <= 32'h00000013;
+
+            ex_rs1_data      <= 32'd0;
+            ex_rs2_data      <= 32'd0;
+            ex_imm           <= 32'd0;
+
+            ex_rd            <= 5'd0;
+            ex_funct3        <= 3'd0;
+            ex_alu_ctrl      <= 4'd0;
+
+            ex_reg_write     <= 1'b0;
+            ex_mem_read      <= 1'b0;
+            ex_mem_write     <= 1'b0;
+
+            ex_branch        <= 1'b0;
+            ex_jump          <= 1'b0;
+            ex_jalr          <= 1'b0;
+
+            ex_src_a_sel     <= 2'd0;
+            ex_src_b_sel     <= 1'b0;
+            ex_wb_sel        <= 2'd0;
+
+            ex_mem_size      <= 2'd2;
+            ex_load_unsigned <= 1'b0;
+
+            ex_decode_error  <= 1'b0;
+            ex_fetch_error   <= 1'b0;
+
+        end
+        else if (!id_ex_stall) begin
+
+            ex_valid <= id_advance && !id_ex_flush;
+
+            // Ordinary functional register updates.
+            // No data-aware or resource-aware gating.
+
+            ex_pc            <= id_pc;
+            ex_instruction   <= id_instruction;
+
+            ex_rs1_data      <= id_rs1_data;
+            ex_rs2_data      <= id_rs2_data;
+            ex_imm           <= id_imm;
+
+            ex_rd            <= id_rd;
+            ex_funct3        <= id_funct3;
+            ex_alu_ctrl      <= id_alu_ctrl;
+
+            ex_reg_write     <= id_reg_write;
+            ex_mem_read      <= id_mem_read;
+            ex_mem_write     <= id_mem_write;
+
+            ex_branch        <= id_branch;
+            ex_jump          <= id_jump;
+            ex_jalr          <= id_jalr;
+
+            ex_src_a_sel     <= id_src_a_sel;
+            ex_src_b_sel     <= id_src_b_sel;
+            ex_wb_sel        <= id_wb_sel;
+
+            ex_mem_size      <= id_mem_size;
+            ex_load_unsigned <= id_load_unsigned;
+
+            ex_decode_error  <= id_illegal;
+            ex_fetch_error   <= id_fetch_error;
+
+        end
+
+    end
+
+    // =====================================
+    // STAGE 3: EXECUTION
+    // =====================================
+
+    assign ex_pc_plus4 = ex_pc + 32'd4;
+
+    // ALU operand A multiplexer
+    always_comb begin
+
+        case (ex_src_a_sel)
+
+            2'b00: ex_operand_a = ex_rs1_data;
+            2'b01: ex_operand_a = ex_pc;
+            2'b10: ex_operand_a = 32'd0;
+
+            default: ex_operand_a = 32'd0;
+
+        endcase
+
+    end
+
+    // ALU operand B multiplexer
+    assign ex_operand_b =
+        ex_src_b_sel ? ex_imm : ex_rs2_data;
+
+    alu u_alu (
+
+        .operand_a(ex_operand_a),
+        .operand_b(ex_operand_b),
+
+        .alu_ctrl(riscv_pkg::alu_op_t'(ex_alu_ctrl)),
+
+        .result(ex_alu_result),
+        .zero(ex_alu_zero)
+
+    );
+
+    // =====================================
+    // BRANCH AND JUMP UNIT
+    // =====================================
+
+    branch_unit u_branch (
+
+        .ex_valid(ex_valid &&
+                  !ex_decode_error &&
+                  !ex_fetch_error),
+
+        .branch(ex_branch),
+        .jump(ex_jump),
+        .jalr(ex_jalr),
+
+        .funct3(ex_funct3),
+
+        .pc(ex_pc),
+        .rs1_data(ex_rs1_data),
+        .rs2_data(ex_rs2_data),
+        .imm_out(ex_imm),
+
+        .branch_taken(ex_branch_taken),
+
+        .redirect_valid(ex_redirect_valid),
+        .redirect_pc(ex_redirect_pc),
+
+        .target_misaligned(ex_target_misaligned),
+        .illegal(ex_branch_illegal)
+
+    );
+
+    // =====================================
+    // DATA MEMORY
+    // Requires corrected Module 8 interface.
+    // =====================================
+
+    data_memory #(
+
+        .MEM_BYTES(DMEM_BYTES),
+        .BASE_ADDR(32'h00000000)
+
+    ) u_dmem (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .mem_read(ex_valid &&
+                  !ex_decode_error &&
+                  !ex_fetch_error &&
+                  ex_mem_read),
+
+        .mem_write(ex_valid &&
+                   !ex_decode_error &&
+                   !ex_fetch_error &&
+                   ex_mem_write),
+
+        .write_commit(ex_commit && rst_n),
+
+        .addr(ex_alu_result),
+        .write_data(ex_rs2_data),
+
+        .mem_size(ex_mem_size),
+        .load_unsigned(ex_load_unsigned),
+
+        .read_data(ex_mem_rdata),
+        .addr_error(ex_mem_error)
+
+    );
+
+    // =====================================
+    // EXECUTION FAULT DETECTION
+    // =====================================
+
+    assign ex_fault = ex_valid && (
+
+        ex_decode_error     ||
+        ex_fetch_error      ||
+        ex_mem_error        ||
+        ex_target_misaligned ||
+        ex_branch_illegal
+
+    );
+
+    // =====================================
+    // WRITEBACK MULTIPLEXER
+    //
+    // Reference implementation for Module 10.
+    // =====================================
+
+    always_comb begin
+
+        case (ex_wb_sel)
+
+            2'b00: wb_write_data = ex_alu_result;
+            2'b01: wb_write_data = ex_mem_rdata;
+            2'b10: wb_write_data = ex_pc_plus4;
+            2'b11: wb_write_data = ex_imm;
+
+            default: wb_write_data = 32'd0;
+
+        endcase
+
+    end
+
+    assign wb_write_en =
+
+        rst_n &&
+        ex_commit &&
+        ex_reg_write &&
+        (ex_rd != 5'd0);
+
+    // =====================================
+    // HAZARD DETECTION UNIT
+    // =====================================
+
+    hazard_unit u_hazard (
+
+        .id_valid(id_valid),
+        .ex_valid(ex_valid),
+        .ex_ready(ex_ready),
+
+        .dependency_stall(dependency_stall),
+
+        .ex_redirect_valid(ex_redirect_valid),
+        .ex_fault(ex_fault),
+
+        .fetch_ready(1'b1),
+
+        .halt_req(halted || !rst_n),
+
+        .pc_stall(pc_stall),
+
+        .if_id_stall(if_id_stall),
+        .if_id_flush(if_id_flush),
+
+        .id_ex_stall(id_ex_stall),
+        .id_ex_flush(id_ex_flush),
+
+        .redirect_accept(redirect_accept),
+        .ex_commit(ex_commit),
+
+        .id_advance(id_advance),
+        .fetch_accept(fetch_accept),
+
+        .fault_accept(fault_accept),
+        .pipeline_stall(pipeline_stall)
+
+    );
+
+    // =====================================
+    // PERSISTENT FAULT STATUS
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+            fault_halted <= 1'b0;
+
+        else if (fault_accept)
+            fault_halted <= 1'b1;
+
+    end
+
+    // =====================================
+    // RETIREMENT INTERFACE
+    // Sample at the committing rising edge.
+    // =====================================
+
+    assign retire_valid = rst_n && ex_commit;
+
+    assign retire_order = instruction_count;
+
+    assign retire_pc = ex_pc;
+    assign retire_instr = ex_instruction;
+
+    assign retire_next_pc =
+        redirect_accept ?
+        ex_redirect_pc : ex_pc_plus4;
+
+    assign retire_reg_write = wb_write_en;
+
+    assign retire_rd =
+        wb_write_en ? ex_rd : 5'd0;
+
+    assign retire_rd_data =
+        wb_write_en ? wb_write_data : 32'd0;
+
+    assign retire_mem_read =
+        retire_valid && ex_mem_read;
+
+    assign retire_mem_write =
+        retire_valid && ex_mem_write;
+
+    assign retire_mem_addr =
+
+        (retire_mem_read || retire_mem_write) ?
+        ex_alu_result : 32'd0;
+
+    // Byte-lane mask convention:
+    // mask and data refer to an aligned word.
+
+    always_comb begin
+
+        case (ex_mem_size)
+
+            2'b00:
+                mem_access_mask =
+                    4'b0001 << ex_alu_result[1:0];
+
+            2'b01:
+                mem_access_mask =
+                    4'b0011 << ex_alu_result[1:0];
+
+            2'b10:
+                mem_access_mask = 4'b1111;
+
+            default:
+                mem_access_mask = 4'b0000;
+
+        endcase
+
+    end
+
+    assign retire_mem_rmask =
+        retire_mem_read ? mem_access_mask : 4'd0;
+
+    assign retire_mem_wmask =
+        retire_mem_write ? mem_access_mask : 4'd0;
+
+    assign retire_mem_wdata =
+
+        retire_mem_write ?
+        (ex_rs2_data <<
+         (8 * ex_alu_result[1:0])) : 32'd0;
+
+    assign retire_mem_rdata =
+
+        retire_mem_read ?
+        (ex_mem_rdata <<
+         (8 * ex_alu_result[1:0])) : 32'd0;
+
+    // =====================================
+    // PERFORMANCE COUNTERS
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            cycle_count       <= 64'd0;
+            instruction_count <= 64'd0;
+            stall_count       <= 64'd0;
+            redirect_count    <= 64'd0;
+
+        end
+        else if (!halted) begin
+
+            cycle_count <= cycle_count + 64'd1;
+
+            if (retire_valid)
+                instruction_count <=
+                    instruction_count + 64'd1;
+
+            if (pipeline_stall)
+                stall_count <= stall_count + 64'd1;
+
+            if (redirect_accept)
+                redirect_count <= redirect_count + 64'd1;
+
+        end
+
+    end
+
+endmodule
+
+
+
+========================================
+FILE: rtl/riscv_core_low_power.sv
+========================================
+
+module riscv_core_low_power #(
+
+    parameter logic [31:0] RESET_PC = 32'h00000000,
+    parameter int IMEM_DEPTH = 1024,
+    parameter int DMEM_BYTES = 4096,
+    parameter string INIT_FILE = ""
+    parameter logic [2:0] POWER_MODE = 3'd4,
+    parameter bit ENABLE_POWER_COUNTERS = 1'b0
+)(
+
+    input logic clk,
+    input logic rst_n,
+    input logic halt_req,
+    input logic test_en,
+
+    output logic halted,
+    output logic fault_halted,
+
+    output logic [31:0] current_pc,
+
+    // Architectural retirement interface
+    output logic retire_valid,
+    output logic [63:0] retire_order,
+    output logic [31:0] retire_pc,
+    output logic [31:0] retire_instr,
+    output logic [31:0] retire_next_pc,
+
+    output logic retire_reg_write,
+    output logic [4:0] retire_rd,
+    output logic [31:0] retire_rd_data,
+
+    output logic retire_mem_read,
+    output logic retire_mem_write,
+    output logic [31:0] retire_mem_addr,
+    output logic [31:0] retire_mem_wdata,
+    output logic [31:0] retire_mem_rdata,
+
+    output logic [3:0] retire_mem_rmask,
+    output logic [3:0] retire_mem_wmask,
+
+    // Performance counters
+    output logic [63:0] cycle_count,
+    output logic [63:0] instruction_count,
+    output logic [63:0] stall_count,
+    output logic [63:0] redirect_count
+
+);
+	localparam logic [2:0] MODE_D0 = 3'd0;
+localparam logic [2:0] MODE_D1 = 3'd1;
+localparam logic [2:0] MODE_D2 = 3'd2;
+localparam logic [2:0] MODE_D3 = 3'd3;
+localparam logic [2:0] MODE_D4 = 3'd4;
+
+localparam bit ENABLE_CLOCK_GATING =
+    (POWER_MODE >= MODE_D1) &&
+    (POWER_MODE <= MODE_D4);
+
+    // =====================================
+    // INSTRUCTION FETCH SIGNALS
+    // =====================================
+
+    logic [31:0] if_pc;
+    logic [31:0] if_pc_plus4;
+    logic [31:0] if_instruction;
+    logic if_addr_error;
+
+    // =====================================
+    // INSTRUCTION DECODE SIGNALS
+    // =====================================
+
+    logic id_valid;
+    logic [31:0] id_pc;
+    logic [31:0] id_instruction;
+    logic id_fetch_error;
+
+    logic [6:0] id_opcode;
+    logic [2:0] id_funct3;
+    logic [6:0] id_funct7;
+
+    logic [4:0] id_rs1;
+    logic [4:0] id_rs2;
+    logic [4:0] id_rd;
+
+    logic [31:0] rf_rs1_data;
+    logic [31:0] rf_rs2_data;
+
+    logic [31:0] id_rs1_data;
+    logic [31:0] id_rs2_data;
+    logic [31:0] id_imm;
+
+    logic id_rs1_required;
+    logic id_rs2_required;
+
+    logic [3:0] id_alu_ctrl;
+    logic id_alu_illegal;
+    logic id_illegal;
+
+    logic id_reg_write;
+    logic id_mem_read;
+    logic id_mem_write;
+    logic id_branch;
+    logic id_jump;
+    logic id_jalr;
+
+    logic [2:0] id_imm_sel;
+    logic [1:0] id_src_a_sel;
+    logic id_src_b_sel;
+    logic [1:0] id_wb_sel;
+    logic [1:0] id_mem_size;
+    logic id_load_unsigned;
+
+    // =====================================
+    // EXECUTION STAGE SIGNALS
+    // =====================================
+
+    logic ex_valid;
+
+    logic [31:0] ex_pc;
+    logic [31:0] ex_instruction;
+
+    logic [31:0] ex_rs1_data;
+    logic [31:0] ex_rs2_data;
+    logic [31:0] ex_imm;
+
+    logic [4:0] ex_rd;
+    logic [2:0] ex_funct3;
+
+    logic [3:0] ex_alu_ctrl;
+
+    logic ex_reg_write;
+    logic ex_mem_read;
+    logic ex_mem_write;
+    logic ex_branch;
+    logic ex_jump;
+    logic ex_jalr;
+
+    logic [1:0] ex_src_a_sel;
+    logic ex_src_b_sel;
+    logic [1:0] ex_wb_sel;
+    logic [1:0] ex_mem_size;
+    logic ex_load_unsigned;
+
+    logic ex_decode_error;
+    logic ex_fetch_error;
+
+    logic [31:0] ex_operand_a;
+    logic [31:0] ex_operand_b;
+    logic [31:0] ex_alu_result;
+    logic ex_alu_zero;
+
+    logic [31:0] ex_pc_plus4;
+
+    logic [31:0] ex_mem_rdata;
+    logic ex_mem_error;
+
+    logic ex_branch_taken;
+    logic ex_redirect_valid;
+    logic [31:0] ex_redirect_pc;
+
+    logic ex_target_misaligned;
+    logic ex_branch_illegal;
+
+    logic ex_ready;
+    logic ex_fault;
+
+    // =====================================
+    // WRITEBACK SIGNALS
+    // =====================================
+
+    logic wb_write_en;
+    logic [31:0] wb_write_data;
+
+    logic ex_result_ready;
+
+    // =====================================
+    // HAZARD CONTROL SIGNALS
+    // =====================================
+
+    logic pc_stall;
+
+    logic if_id_stall;
+    logic if_id_flush;
+
+    logic id_ex_stall;
+    logic id_ex_flush;
+
+    logic dependency_stall;
+    logic redirect_accept;
+    logic ex_commit;
+    logic id_advance;
+    logic fetch_accept;
+    logic fault_accept;
+    logic pipeline_stall;
+
+    logic [3:0] mem_access_mask;
+
+    // =====================================
+    // PROCESSOR STATUS
+    // =====================================
+
+    assign halted = halt_req || fault_halted;
+
+    assign current_pc = if_pc;
+
+    // Current memory implementation has
+    // asynchronous reads and single-cycle writes.
+    assign ex_ready = 1'b1;
+
+    assign ex_result_ready =
+        ex_valid && ex_ready && !ex_fault;
+
+    // =====================================
+    // STAGE 1: INSTRUCTION FETCH
+    // =====================================
+
+    program_counter #(
+        .RESET_PC(RESET_PC)
+    ) u_pc (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .stall(pc_stall),
+
+        .redirect_valid(redirect_accept),
+        .redirect_pc(ex_redirect_pc),
+
+        .pc(if_pc),
+        .pc_plus4(if_pc_plus4)
+
+    );
+
+    instruction_memory #(
+
+        .MEM_DEPTH(IMEM_DEPTH),
+        .BASE_ADDR(RESET_PC),
+        .INIT_FILE(INIT_FILE)
+
+    ) u_imem (
+
+        .addr(if_pc),
+        .instruction(if_instruction),
+        .addr_error(if_addr_error)
+
+    );
+
+    // =====================================
+    // IF/ID PIPELINE REGISTER
+    //
+    // Reference integration implementation.
+    // Replace with Module 11 after matching
+    // its exact port names and semantics.
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            id_valid       <= 1'b0;
+            id_pc          <= 32'd0;
+            id_instruction <= 32'h00000013;
+            id_fetch_error <= 1'b0;
+
+        end
+        else if (if_id_flush) begin
+
+            id_valid       <= 1'b0;
+            id_pc          <= 32'd0;
+            id_instruction <= 32'h00000013;
+            id_fetch_error <= 1'b0;
+
+        end
+        else if (!if_id_stall) begin
+
+            id_valid       <= fetch_accept;
+            id_pc          <= if_pc;
+            id_instruction <= if_instruction;
+            id_fetch_error <= if_addr_error;
+
+        end
+
+    end
+
+    // =====================================
+    // STAGE 2: INSTRUCTION DECODE
+    // =====================================
+
+    assign id_opcode = id_instruction[6:0];
+    assign id_rd     = id_instruction[11:7];
+    assign id_funct3 = id_instruction[14:12];
+    assign id_rs1    = id_instruction[19:15];
+    assign id_rs2    = id_instruction[24:20];
+    assign id_funct7 = id_instruction[31:25];
+
+    alu_control u_alu_control (
+
+        .opcode(id_opcode),
+        .funct3(id_funct3),
+        .funct7(id_funct7),
+
+        .alu_ctrl(id_alu_ctrl),
+        .illegal(id_alu_illegal)
+
+    );
+
+    control_unit u_control (
+
+        .opcode(id_opcode),
+        .funct3(id_funct3),
+        .alu_illegal(id_alu_illegal),
+
+        .reg_write(id_reg_write),
+        .mem_read(id_mem_read),
+        .mem_write(id_mem_write),
+
+        .branch(id_branch),
+        .jump(id_jump),
+        .jalr(id_jalr),
+
+        .imm_sel(id_imm_sel),
+
+        .src_a_sel(id_src_a_sel),
+        .src_b_sel(id_src_b_sel),
+
+        .wb_sel(id_wb_sel),
+
+        .mem_size(id_mem_size),
+        .load_unsigned(id_load_unsigned),
+
+        .illegal(id_illegal)
+
+    );
+
+    immediate_generator u_imm (
+
+        .instruction(id_instruction),
+        .imm_sel(id_imm_sel),
+        .imm_out(id_imm)
+
+    );
+
+    register_file u_rf (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .write_en(wb_write_en),
+
+        .rs1_addr(id_rs1),
+        .rs2_addr(id_rs2),
+
+        .rd_addr(ex_rd),
+        .write_data(wb_write_data),
+
+        .rs1_data(rf_rs1_data),
+        .rs2_data(rf_rs2_data)
+
+    );
+
+    // =====================================
+    // BASIC OPERAND USAGE DECODER
+    //
+    // Functional dependency information.
+    // Not the proposed adaptive PMU.
+    // =====================================
+
+    always_comb begin
+
+        id_rs1_required = 1'b0;
+        id_rs2_required = 1'b0;
+
+        if (id_valid &&
+            !id_illegal &&
+            !id_fetch_error) begin
+
+            case (id_opcode)
+
+                7'h33, 7'h23, 7'h63: begin
+                    id_rs1_required = 1'b1;
+                    id_rs2_required = 1'b1;
+                end
+
+                7'h13, 7'h03, 7'h67: begin
+                    id_rs1_required = 1'b1;
+                end
+
+                default: begin
+                    id_rs1_required = 1'b0;
+                    id_rs2_required = 1'b0;
+                end
+
+            endcase
+
+        end
+
+    end
+
+    // =====================================
+    // FORWARDING LOGIC
+    //
+    // Reference implementation for Module 13.
+    // =====================================
+
+    always_comb begin
+
+        id_rs1_data = rf_rs1_data;
+        id_rs2_data = rf_rs2_data;
+
+        dependency_stall = 1'b0;
+
+        if (id_valid &&
+            ex_valid &&
+            ex_reg_write &&
+            !ex_fault &&
+            (ex_rd != 5'd0)) begin
+
+            if (id_rs1_required &&
+                (id_rs1 == ex_rd)) begin
+
+                if (ex_result_ready)
+                    id_rs1_data = wb_write_data;
+                else
+                    dependency_stall = 1'b1;
+
+            end
+
+            if (id_rs2_required &&
+                (id_rs2 == ex_rd)) begin
+
+                if (ex_result_ready)
+                    id_rs2_data = wb_write_data;
+                else
+                    dependency_stall = 1'b1;
+
+            end
+
+        end
+
+    end
+
+    // =====================================
+    // ID/EX PIPELINE REGISTER
+    //
+    // Reference integration implementation.
+    // Replace with Module 12 after checking
+    // its exact interface.
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            ex_valid         <= 1'b0;
+            ex_pc            <= 32'd0;
+            ex_instruction   <= 32'h00000013;
+
+            ex_rs1_data      <= 32'd0;
+            ex_rs2_data      <= 32'd0;
+            ex_imm           <= 32'd0;
+
+            ex_rd            <= 5'd0;
+            ex_funct3        <= 3'd0;
+            ex_alu_ctrl      <= 4'd0;
+
+            ex_reg_write     <= 1'b0;
+            ex_mem_read      <= 1'b0;
+            ex_mem_write     <= 1'b0;
+
+            ex_branch        <= 1'b0;
+            ex_jump          <= 1'b0;
+            ex_jalr          <= 1'b0;
+
+            ex_src_a_sel     <= 2'd0;
+            ex_src_b_sel     <= 1'b0;
+            ex_wb_sel        <= 2'd0;
+
+            ex_mem_size      <= 2'd2;
+            ex_load_unsigned <= 1'b0;
+
+            ex_decode_error  <= 1'b0;
+            ex_fetch_error   <= 1'b0;
+
+        end
+        else if (!id_ex_stall) begin
+
+            ex_valid <= id_advance && !id_ex_flush;
+
+            // Ordinary functional register updates.
+            // No data-aware or resource-aware gating.
+
+            ex_pc            <= id_pc;
+            ex_instruction   <= id_instruction;
+
+            ex_rs1_data      <= id_rs1_data;
+            ex_rs2_data      <= id_rs2_data;
+            ex_imm           <= id_imm;
+
+            ex_rd            <= id_rd;
+            ex_funct3        <= id_funct3;
+            ex_alu_ctrl      <= id_alu_ctrl;
+
+            ex_reg_write     <= id_reg_write;
+            ex_mem_read      <= id_mem_read;
+            ex_mem_write     <= id_mem_write;
+
+            ex_branch        <= id_branch;
+            ex_jump          <= id_jump;
+            ex_jalr          <= id_jalr;
+
+            ex_src_a_sel     <= id_src_a_sel;
+            ex_src_b_sel     <= id_src_b_sel;
+            ex_wb_sel        <= id_wb_sel;
+
+            ex_mem_size      <= id_mem_size;
+            ex_load_unsigned <= id_load_unsigned;
+
+            ex_decode_error  <= id_illegal;
+            ex_fetch_error   <= id_fetch_error;
+
+        end
+
+    end
+
+    // =====================================
+    // STAGE 3: EXECUTION
+    // =====================================
+
+    assign ex_pc_plus4 = ex_pc + 32'd4;
+
+    // ALU operand A multiplexer
+    always_comb begin
+
+        case (ex_src_a_sel)
+
+            2'b00: ex_operand_a = ex_rs1_data;
+            2'b01: ex_operand_a = ex_pc;
+            2'b10: ex_operand_a = 32'd0;
+
+            default: ex_operand_a = 32'd0;
+
+        endcase
+
+    end
+
+    // ALU operand B multiplexer
+    assign ex_operand_b =
+        ex_src_b_sel ? ex_imm : ex_rs2_data;
+
+    alu u_alu (
+
+        .operand_a(ex_operand_a),
+        .operand_b(ex_operand_b),
+
+        .alu_ctrl(riscv_pkg::alu_op_t'(ex_alu_ctrl)),
+
+        .result(ex_alu_result),
+        .zero(ex_alu_zero)
+
+    );
+
+    // =====================================
+    // BRANCH AND JUMP UNIT
+    // =====================================
+
+    branch_unit u_branch (
+
+        .ex_valid(ex_valid &&
+                  !ex_decode_error &&
+                  !ex_fetch_error),
+
+        .branch(ex_branch),
+        .jump(ex_jump),
+        .jalr(ex_jalr),
+
+        .funct3(ex_funct3),
+
+        .pc(ex_pc),
+        .rs1_data(ex_rs1_data),
+        .rs2_data(ex_rs2_data),
+        .imm_out(ex_imm),
+
+        .branch_taken(ex_branch_taken),
+
+        .redirect_valid(ex_redirect_valid),
+        .redirect_pc(ex_redirect_pc),
+
+        .target_misaligned(ex_target_misaligned),
+        .illegal(ex_branch_illegal)
+
+    );
+
+    // =====================================
+    // DATA MEMORY
+    // Requires corrected Module 8 interface.
+    // =====================================
+
+    data_memory #(
+
+        .MEM_BYTES(DMEM_BYTES),
+        .BASE_ADDR(32'h00000000)
+
+    ) u_dmem (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .mem_read(ex_valid &&
+                  !ex_decode_error &&
+                  !ex_fetch_error &&
+                  ex_mem_read),
+
+        .mem_write(ex_valid &&
+                   !ex_decode_error &&
+                   !ex_fetch_error &&
+                   ex_mem_write),
+
+        .write_commit(ex_commit && rst_n),
+
+        .addr(ex_alu_result),
+        .write_data(ex_rs2_data),
+
+        .mem_size(ex_mem_size),
+        .load_unsigned(ex_load_unsigned),
+
+        .read_data(ex_mem_rdata),
+        .addr_error(ex_mem_error)
+
+    );
+
+    // =====================================
+    // EXECUTION FAULT DETECTION
+    // =====================================
+
+    assign ex_fault = ex_valid && (
+
+        ex_decode_error     ||
+        ex_fetch_error      ||
+        ex_mem_error        ||
+        ex_target_misaligned ||
+        ex_branch_illegal
+
+    );
+
+    // =====================================
+    // WRITEBACK MULTIPLEXER
+    //
+    // Reference implementation for Module 10.
+    // =====================================
+
+    always_comb begin
+
+        case (ex_wb_sel)
+
+            2'b00: wb_write_data = ex_alu_result;
+            2'b01: wb_write_data = ex_mem_rdata;
+            2'b10: wb_write_data = ex_pc_plus4;
+            2'b11: wb_write_data = ex_imm;
+
+            default: wb_write_data = 32'd0;
+
+        endcase
+
+    end
+
+    assign wb_write_en =
+
+        rst_n &&
+        ex_commit &&
+        ex_reg_write &&
+        (ex_rd != 5'd0);
+
+    // =====================================
+    // HAZARD DETECTION UNIT
+    // =====================================
+
+    hazard_unit u_hazard (
+
+        .id_valid(id_valid),
+        .ex_valid(ex_valid),
+        .ex_ready(ex_ready),
+
+        .dependency_stall(dependency_stall),
+
+        .ex_redirect_valid(ex_redirect_valid),
+        .ex_fault(ex_fault),
+
+        .fetch_ready(1'b1),
+
+        .halt_req(halted || !rst_n),
+
+        .pc_stall(pc_stall),
+
+        .if_id_stall(if_id_stall),
+        .if_id_flush(if_id_flush),
+
+        .id_ex_stall(id_ex_stall),
+        .id_ex_flush(id_ex_flush),
+
+        .redirect_accept(redirect_accept),
+        .ex_commit(ex_commit),
+
+        .id_advance(id_advance),
+        .fetch_accept(fetch_accept),
+
+        .fault_accept(fault_accept),
+        .pipeline_stall(pipeline_stall)
+
+    );
+
+    // =====================================
+    // PERSISTENT FAULT STATUS
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n)
+            fault_halted <= 1'b0;
+
+        else if (fault_accept)
+            fault_halted <= 1'b1;
+
+    end
+
+    // =====================================
+    // RETIREMENT INTERFACE
+    // Sample at the committing rising edge.
+    // =====================================
+
+    assign retire_valid = rst_n && ex_commit;
+
+    assign retire_order = instruction_count;
+
+    assign retire_pc = ex_pc;
+    assign retire_instr = ex_instruction;
+
+    assign retire_next_pc =
+        redirect_accept ?
+        ex_redirect_pc : ex_pc_plus4;
+
+    assign retire_reg_write = wb_write_en;
+
+    assign retire_rd =
+        wb_write_en ? ex_rd : 5'd0;
+
+    assign retire_rd_data =
+        wb_write_en ? wb_write_data : 32'd0;
+
+    assign retire_mem_read =
+        retire_valid && ex_mem_read;
+
+    assign retire_mem_write =
+        retire_valid && ex_mem_write;
+
+    assign retire_mem_addr =
+
+        (retire_mem_read || retire_mem_write) ?
+        ex_alu_result : 32'd0;
+
+    // Byte-lane mask convention:
+    // mask and data refer to an aligned word.
+
+    always_comb begin
+
+        case (ex_mem_size)
+
+            2'b00:
+                mem_access_mask =
+                    4'b0001 << ex_alu_result[1:0];
+
+            2'b01:
+                mem_access_mask =
+                    4'b0011 << ex_alu_result[1:0];
+
+            2'b10:
+                mem_access_mask = 4'b1111;
+
+            default:
+                mem_access_mask = 4'b0000;
+
+        endcase
+
+    end
+
+    assign retire_mem_rmask =
+        retire_mem_read ? mem_access_mask : 4'd0;
+
+    assign retire_mem_wmask =
+        retire_mem_write ? mem_access_mask : 4'd0;
+
+    assign retire_mem_wdata =
+
+        retire_mem_write ?
+        (ex_rs2_data <<
+         (8 * ex_alu_result[1:0])) : 32'd0;
+
+    assign retire_mem_rdata =
+
+        retire_mem_read ?
+        (ex_mem_rdata <<
+         (8 * ex_alu_result[1:0])) : 32'd0;
+
+    // =====================================
+    // PERFORMANCE COUNTERS
+    // =====================================
+
+    always_ff @(posedge clk or negedge rst_n) begin
+
+        if (!rst_n) begin
+
+            cycle_count       <= 64'd0;
+            instruction_count <= 64'd0;
+            stall_count       <= 64'd0;
+            redirect_count    <= 64'd0;
+
+        end
+        else if (!halted) begin
+
+            cycle_count <= cycle_count + 64'd1;
+
+            if (retire_valid)
+                instruction_count <=
+                    instruction_count + 64'd1;
+
+            if (pipeline_stall)
+                stall_count <= stall_count + 64'd1;
+
+            if (redirect_accept)
+                redirect_count <= redirect_count + 64'd1;
+
+        end
+
+    end
+
+endmodule
+
+
