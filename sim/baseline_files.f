@@ -1,0 +1,13 @@
+../rtl/common/riscv_pkg.sv
+../rtl/datapath/alu.sv
+../rtl/control/alu_control.sv
+../rtl/datapath/register_file.sv
+../rtl/datapath/immediate_generator.sv
+../rtl/control/control_unit.sv
+../rtl/datapath/program_counter.sv
+../rtl/datapath/instruction_memory.sv
+../rtl/datapath/data_memory.sv
+../rtl/datapath/branch_unit.sv
+../rtl/control/hazard_unit.sv
+../rtl/riscv_core_baseline.sv
+../verification/tb/riscv_core_baseline_tb.sv

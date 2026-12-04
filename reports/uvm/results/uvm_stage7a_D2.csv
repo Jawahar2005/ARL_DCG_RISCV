@@ -1,0 +1,16 @@
+Metric,Value
+Power_Mode,2
+Retirement_Packets,162
+Matched_Packets,162
+Mismatched_Packets,0
+Field_Checks,2430
+Field_Passed,2430
+Field_Failed,0
+Register_Coverage,100.00
+Register_Value_Checks,32
+Instruction_Samples,162
+Unknown_Instructions,0
+Explicit_Checks,52
+Total_Checks,2482
+Passed,2482
+Failed,0

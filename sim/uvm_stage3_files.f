@@ -1,0 +1,9 @@
++incdir+../verification/uvm/transactions
++incdir+../verification/uvm/agents
++incdir+../verification/uvm/sequences
++incdir+../verification/uvm/tests
+
+../verification/reference/rv32i_reference_model.sv
+../verification/uvm/interfaces/riscv_uvm_if.sv
+../verification/uvm/riscv_uvm_pkg.sv
+../verification/uvm/tb/riscv_uvm_stage3_tb.sv

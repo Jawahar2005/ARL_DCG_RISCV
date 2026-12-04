@@ -1,0 +1,7 @@
+Metric,Value
+Program_Instructions,165
+Expected_Retirements,162
+Completion_PC,644
+Completion_PC_Hex,00000284
+Target_Register_Bins,32
+IMEM_Depth,1024

@@ -1,0 +1,13 @@
+Metric,Value
+Transactions,107
+Random_Transactions,100
+Random_Cycles,3697
+Expected_Cycles,3772
+Sampled_Cycles,3772
+Operation_0_Hits,13
+Operation_1_Hits,50
+Operation_2_Hits,24
+Operation_3_Hits,13
+Total_Checks,7566
+Passed,7566
+Failed,0

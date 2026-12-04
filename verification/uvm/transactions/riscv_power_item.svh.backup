@@ -1,0 +1,183 @@
+`ifndef RISCV_POWER_ITEM_SVH
+`define RISCV_POWER_ITEM_SVH
+
+
+class riscv_power_item extends uvm_sequence_item;
+
+logic [2:0] power_mode;
+
+logic rst_n;
+logic halt_req;
+logic test_en;
+
+logic halted;
+logic fault_halted;
+
+logic [31:0] current_pc;
+
+logic [63:0] cycle_count;
+logic [63:0] instruction_count;
+logic [63:0] stall_count;
+logic [63:0] redirect_count;
+
+logic [63:0] possible_bank_edges;
+logic [63:0] actual_bank_edges;
+logic [63:0] suppressed_bank_edges;
+
+logic [63:0] possible_bit_edges;
+logic [63:0] actual_bit_edges;
+logic [63:0] suppressed_bit_edges;
+
+int unsigned reset_epoch;
+
+time sample_time;
+
+// ==========================================
+// FACTORY REGISTRATION
+// ==========================================
+
+`uvm_object_utils_begin(riscv_power_item)
+
+`uvm_field_int(power_mode, UVM_ALL_ON)
+
+uvm_field_int(rst_n, UVM_ALL_ON)         uvm_field_int(halt_req, UVM_ALL_ON)
+`uvm_field_int(test_en, UVM_ALL_ON)
+
+uvm_field_int(halted, UVM_ALL_ON)         uvm_field_int(fault_halted, UVM_ALL_ON)
+
+`uvm_field_int(current_pc, UVM_ALL_ON)
+
+uvm_field_int(cycle_count, UVM_ALL_ON)         uvm_field_int(instruction_count, UVM_ALL_ON)
+uvm_field_int(stall_count, UVM_ALL_ON)         uvm_field_int(redirect_count, UVM_ALL_ON)
+
+uvm_field_int(possible_bank_edges, UVM_ALL_ON)         uvm_field_int(actual_bank_edges, UVM_ALL_ON)
+`uvm_field_int(suppressed_bank_edges, UVM_ALL_ON)
+
+uvm_field_int(possible_bit_edges, UVM_ALL_ON)         uvm_field_int(actual_bit_edges, UVM_ALL_ON)
+`uvm_field_int(suppressed_bit_edges, UVM_ALL_ON)
+
+uvm_field_int(reset_epoch, UVM_ALL_ON)         uvm_field_int(sample_time, UVM_ALL_ON)
+
+`uvm_object_utils_end
+
+function new(
+string name = "riscv_power_item"
+);
+
+super.new(name);
+
+endfunction
+
+// ==========================================
+// PERFORMANCE METRICS
+// ==========================================
+
+function real get_cpi();
+
+if (instruction_count == 0)
+
+return 0.0;
+
+return real'(cycle_count) /
+real'(instruction_count);
+
+endfunction
+
+function real get_ipc();
+
+if (cycle_count == 0)
+
+return 0.0;
+
+return real'(instruction_count) /
+real'(cycle_count);
+
+endfunction
+
+// ==========================================
+// CLOCK SUPPRESSION METRICS
+// ==========================================
+
+function real get_bank_suppression();
+
+if (possible_bank_edges == 0)
+
+return 0.0;
+
+return 100.0 *
+real'(suppressed_bank_edges) /
+real'(possible_bank_edges);
+
+endfunction
+
+function real get_bit_suppression();
+
+if (possible_bit_edges == 0)
+
+return 0.0;
+
+return 100.0 *
+real'(suppressed_bit_edges) /
+real'(possible_bit_edges);
+
+endfunction
+
+// ==========================================
+// COUNTER VALIDATION
+// ==========================================
+
+function bit counters_valid();
+
+if ($isunknown())
+
+return 0;
+
+if (actual_bank_edges > possible_bank_edges)
+
+return 0;
+
+if (actual_bit_edges > possible_bit_edges)
+
+return 0;
+
+if (suppressed_bank_edges !=
+possible_bank_edges - actual_bank_edges)
+
+return 0;
+
+if (suppressed_bit_edges !=
+possible_bit_edges - actual_bit_edges)
+
+return 0;
+
+return 1;
+
+endfunction
+
+// ==========================================
+// STRING REPRESENTATION
+// ==========================================
+
+virtual function string convert2string();
+
+return $sformatf(
+
+"D%0d cycles=%0d retired=%0d CPI=%0.6f IPC=%0.6f bank_suppression=%0.4f%% bit_suppression=%0.4f%%",
+
+power_mode,
+cycle_count,
+instruction_count,
+
+get_cpi(),
+get_ipc(),
+
+get_bank_suppression(),
+get_bit_suppression()
+
+);
+
+endfunction
+
+endclass
+
+`endif

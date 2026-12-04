@@ -1,0 +1,9 @@
+Metric,Value
+Retirement_Packets,4675
+Matched_Packets,4675
+Mismatched_Packets,0
+Field_Checks,70125
+Total_Checks,70555
+Passed,70555
+Failed,0
+Pass_Rate,100.0000

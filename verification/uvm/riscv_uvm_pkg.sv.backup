@@ -1,0 +1,17 @@
+`timescale 1ns/1ps
+
+package riscv_uvm_pkg;
+
+    import uvm_pkg::*;
+
+    `include "uvm_macros.svh"
+
+    import $DIL3::*;
+
+    `include "riscv_control_item.svh"
+
+    `include "riscv_retire_item.svh"
+
+    `include "riscv_power_item.svh"
+
+endpackage

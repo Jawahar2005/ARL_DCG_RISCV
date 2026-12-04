@@ -1,0 +1,8 @@
+Metric,Value
+Iterations,30
+Program_Instructions,998
+Expected_Retirements,935
+Completion_PC,3976
+Completion_PC_Hex,00000f88
+Expected_Final_PC,3980
+IMEM_Depth,1024

@@ -1,0 +1,8 @@
+Metric,Covered,Total,Coverage_Percent
+Instructions,37,37,100.00
+Power_Modes,5,5,100.00
+Instruction_Categories,9,9,100.00
+Instruction_Mode_Cross,185,185,100.00
+Instruction_Covergroup_Bins,236,236,100.00
+Overall_Functional_Bins,365,368,99.18
+Overall_Covergroup_Coverage,NA,NA,99.40

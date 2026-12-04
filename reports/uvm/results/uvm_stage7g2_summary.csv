@@ -1,0 +1,11 @@
+Metric,Value
+Total_Simulations,50
+Retirement_Packets,15820
+Architectural_Field_Checks,237300
+Explicit_Checks,4850
+Power_Protocol_Checks,613760
+Total_Checks,855910
+Passed,855910
+Failed,0
+Validation_Errors,0
+Pass_Rate,100.0000

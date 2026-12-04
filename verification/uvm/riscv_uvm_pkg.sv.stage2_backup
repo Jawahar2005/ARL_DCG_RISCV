@@ -1,0 +1,25 @@
+`timescale 1ns/1ps
+
+package riscv_uvm_pkg;
+
+    import uvm_pkg::*;
+    `include "uvm_macros.svh"
+
+    import rv32i_reference_pkg::*;
+
+    `include "riscv_control_item.svh"
+    `include "riscv_retire_item.svh"
+    `include "riscv_power_item.svh"
+
+    `include "riscv_sequencer.svh"
+    `include "riscv_driver.svh"
+
+    `include "riscv_reset_sequence.svh"
+    `include "riscv_run_sequence.svh"
+    `include "riscv_halt_sequence.svh"
+    `include "riscv_bypass_sequence.svh"
+    `include "riscv_random_control_sequence.svh"
+
+    `include "riscv_uvm_stage2_test.svh"
+
+endpackage

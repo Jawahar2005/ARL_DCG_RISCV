@@ -1,0 +1,25 @@
+
+# QuestaSim generated files
+sim/work*/
+sim/transcript
+sim/modelsim.ini
+*.wlf
+*.ucdb
+*.vcd
+*.log
+*.vstf
+
+# Generated archives
+*.tar.gz
+*.zip
+
+# Temporary files
+*.swp
+*.bak
+__pycache__/
+
+# Credentials
+.env
+*.pem
+*.key
+

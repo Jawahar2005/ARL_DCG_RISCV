@@ -1,0 +1,10 @@
+Metric,Value
+Program_Instructions,47
+Expected_Retirements,46
+Completion_PC,180
+Completion_PC_Hex,000000b4
+Expected_Final_PC,184
+Target_Memory_Instructions,8
+Target_Memory_Masks,7
+Target_Legal_Cross_Bins,20
+IMEM_Depth,1024

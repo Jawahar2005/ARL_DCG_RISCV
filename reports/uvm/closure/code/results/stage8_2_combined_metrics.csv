@@ -1,0 +1,6 @@
+Metric,Total_Bins,Covered_Bins,Missed_Bins,Coverage_Percent
+Statements,591,550,41,93.06
+Branches,336,304,32,90.48
+Conditions,90,60,30,66.67
+Expressions,118,84,34,71.19
+Toggles,15108,8202,6906,54.29

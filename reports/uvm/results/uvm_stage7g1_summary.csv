@@ -1,0 +1,15 @@
+Metric,Value
+Total_Simulations,50
+Passed_Simulations,50
+Failed_Simulations,0
+Duplicate_Combinations,0
+Invalid_Combinations,0
+Retirement_Packets,15820
+Field_Checks,237300
+Explicit_Checks,3850
+Total_Checks,241150
+Passed,241150
+Failed,0
+Coverage_Failures,0
+Accounting_Failures,0
+Check_Pass_Rate,100.0000

@@ -1,0 +1,7 @@
+Module,Status,Instance_Coverage
+hazard_unit,COMPLETED,100.00
+instruction_memory,COMPLETED,79.37
+alu_control,COMPLETED,96.10
+branch_unit,COMPLETED,91.82
+alu,COMPLETED,69.84
+data_memory,VERIFICATION_FAIL,NA

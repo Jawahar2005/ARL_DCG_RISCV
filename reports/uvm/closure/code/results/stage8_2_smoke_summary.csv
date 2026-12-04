@@ -1,0 +1,7 @@
+Metric,Total_Bins,Covered_Bins,Missed_Bins,Coverage_Percent
+Statement,591,547,44,92.55
+Branch,336,296,40,88.10
+Condition,90,53,37,58.89
+Expression,118,81,37,68.64
+Toggle,15108,7548,7560,49.96
+Overall_QuestaSim,NA,NA,NA,72.26

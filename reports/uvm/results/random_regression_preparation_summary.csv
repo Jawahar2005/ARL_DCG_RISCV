@@ -1,0 +1,15 @@
+Metric,Value
+Start_Seed,2026
+Number_Of_Seeds,10
+Random_Blocks_Per_Seed,200
+Total_Generated_Blocks,2370
+Unique_Programs,10
+Total_Reference_Retirements,3164
+Reference_Checks,25462
+Reference_Passed,25462
+Reference_Failed,0
+Power_Modes,5
+Planned_DUT_Runs,50
+Planned_DUT_Retirements,15820
+Planned_DUT_Field_Checks,237300
+Status,Passed
