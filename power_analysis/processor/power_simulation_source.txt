@@ -1,0 +1,750 @@
+===== EQUIVALENCE TESTBENCH =====
+
+`timescale 1ns/1ps
+
+module tb_external_mem_equivalence #(
+
+    parameter int MODE = 0,
+
+    parameter string PROGRAM_FILE = "",
+
+    parameter int MAX_CYCLES = 5000
+
+);
+
+    logic clk = 1'b0;
+    logic rst_n = 1'b1;
+    logic halt_req = 1'b0;
+    logic test_en = 1'b0;
+
+    always #5 clk = ~clk;
+
+    int unsigned checks = 0;
+    int unsigned failures = 0;
+    int unsigned cycles = 0;
+    int unsigned retired = 0;
+
+    bit completed = 0;
+
+    wire  a_halted;
+    wire  b_halted;
+    wire  a_fault_halted;
+    wire  b_fault_halted;
+    wire [31:0] a_current_pc;
+    wire [31:0] b_current_pc;
+    wire [2:0] a_active_power_mode;
+    wire [2:0] b_active_power_mode;
+    wire  a_retire_valid;
+    wire  b_retire_valid;
+    wire [63:0] a_retire_order;
+    wire [63:0] b_retire_order;
+    wire [31:0] a_retire_pc;
+    wire [31:0] b_retire_pc;
+    wire [31:0] a_retire_instr;
+    wire [31:0] b_retire_instr;
+    wire [31:0] a_retire_next_pc;
+    wire [31:0] b_retire_next_pc;
+    wire  a_retire_reg_write;
+    wire  b_retire_reg_write;
+    wire [4:0] a_retire_rd;
+    wire [4:0] b_retire_rd;
+    wire [31:0] a_retire_rd_data;
+    wire [31:0] b_retire_rd_data;
+    wire  a_retire_mem_read;
+    wire  b_retire_mem_read;
+    wire  a_retire_mem_write;
+    wire  b_retire_mem_write;
+    wire [31:0] a_retire_mem_addr;
+    wire [31:0] b_retire_mem_addr;
+    wire [31:0] a_retire_mem_wdata;
+    wire [31:0] b_retire_mem_wdata;
+    wire [31:0] a_retire_mem_rdata;
+    wire [31:0] b_retire_mem_rdata;
+    wire [3:0] a_retire_mem_rmask;
+    wire [3:0] b_retire_mem_rmask;
+    wire [3:0] a_retire_mem_wmask;
+    wire [3:0] b_retire_mem_wmask;
+    wire [63:0] a_cycle_count;
+    wire [63:0] b_cycle_count;
+    wire [63:0] a_instruction_count;
+    wire [63:0] b_instruction_count;
+    wire [63:0] a_stall_count;
+    wire [63:0] b_stall_count;
+    wire [63:0] a_redirect_count;
+    wire [63:0] b_redirect_count;
+    wire [63:0] a_possible_bank_edges;
+    wire [63:0] b_possible_bank_edges;
+    wire [63:0] a_actual_bank_edges;
+    wire [63:0] b_actual_bank_edges;
+    wire [63:0] a_suppressed_bank_edges;
+    wire [63:0] b_suppressed_bank_edges;
+    wire [63:0] a_possible_bit_edges;
+    wire [63:0] b_possible_bit_edges;
+    wire [63:0] a_actual_bit_edges;
+    wire [63:0] b_actual_bit_edges;
+    wire [63:0] a_suppressed_bit_edges;
+    wire [63:0] b_suppressed_bit_edges;
+
+    riscv_processor_top #(
+
+        .RESET_PC(32'h00000000),
+        .IMEM_DEPTH(1024),
+        .DMEM_BYTES(4096),
+        .INIT_FILE(PROGRAM_FILE),
+        .POWER_MODE(MODE),
+        .ENABLE_POWER_COUNTERS(1'b1)
+
+    ) A (
+
+        .clk(clk),
+        .rst_n(rst_n),
+        .halt_req(halt_req),
+        .test_en(test_en),
+
+        .halted(a_halted),
+        .fault_halted(a_fault_halted),
+        .current_pc(a_current_pc),
+        .active_power_mode(a_active_power_mode),
+        .retire_valid(a_retire_valid),
+        .retire_order(a_retire_order),
+        .retire_pc(a_retire_pc),
+        .retire_instr(a_retire_instr),
+        .retire_next_pc(a_retire_next_pc),
+        .retire_reg_write(a_retire_reg_write),
+        .retire_rd(a_retire_rd),
+        .retire_rd_data(a_retire_rd_data),
+        .retire_mem_read(a_retire_mem_read),
+        .retire_mem_write(a_retire_mem_write),
+        .retire_mem_addr(a_retire_mem_addr),
+        .retire_mem_wdata(a_retire_mem_wdata),
+        .retire_mem_rdata(a_retire_mem_rdata),
+        .retire_mem_rmask(a_retire_mem_rmask),
+        .retire_mem_wmask(a_retire_mem_wmask),
+        .cycle_count(a_cycle_count),
+        .instruction_count(a_instruction_count),
+        .stall_count(a_stall_count),
+        .redirect_count(a_redirect_count),
+        .possible_bank_edges(a_possible_bank_edges),
+        .actual_bank_edges(a_actual_bank_edges),
+        .suppressed_bank_edges(a_suppressed_bank_edges),
+        .possible_bit_edges(a_possible_bit_edges),
+        .actual_bit_edges(a_actual_bit_edges),
+        .suppressed_bit_edges(a_suppressed_bit_edges)
+    );
+
+    riscv_processor_external_mem_top #(
+
+        .RESET_PC(32'h00000000),
+        .IMEM_DEPTH(1024),
+        .DMEM_BYTES(4096),
+        .INIT_FILE(PROGRAM_FILE),
+        .POWER_MODE(MODE),
+        .ENABLE_POWER_COUNTERS(1'b1)
+
+    ) B (
+
+        .clk(clk),
+        .rst_n(rst_n),
+        .halt_req(halt_req),
+        .test_en(test_en),
+
+        .halted(b_halted),
+        .fault_halted(b_fault_halted),
+        .current_pc(b_current_pc),
+        .active_power_mode(b_active_power_mode),
+        .retire_valid(b_retire_valid),
+        .retire_order(b_retire_order),
+        .retire_pc(b_retire_pc),
+        .retire_instr(b_retire_instr),
+        .retire_next_pc(b_retire_next_pc),
+        .retire_reg_write(b_retire_reg_write),
+        .retire_rd(b_retire_rd),
+        .retire_rd_data(b_retire_rd_data),
+        .retire_mem_read(b_retire_mem_read),
+        .retire_mem_write(b_retire_mem_write),
+        .retire_mem_addr(b_retire_mem_addr),
+        .retire_mem_wdata(b_retire_mem_wdata),
+        .retire_mem_rdata(b_retire_mem_rdata),
+        .retire_mem_rmask(b_retire_mem_rmask),
+        .retire_mem_wmask(b_retire_mem_wmask),
+        .cycle_count(b_cycle_count),
+        .instruction_count(b_instruction_count),
+        .stall_count(b_stall_count),
+        .redirect_count(b_redirect_count),
+        .possible_bank_edges(b_possible_bank_edges),
+        .actual_bank_edges(b_actual_bank_edges),
+        .suppressed_bank_edges(b_suppressed_bank_edges),
+        .possible_bit_edges(b_possible_bit_edges),
+        .actual_bit_edges(b_actual_bit_edges),
+        .suppressed_bit_edges(b_suppressed_bit_edges)
+    );
+
+    `define CMP(A_SIG, B_SIG) \
+        begin \
+            checks++; \
+            if ($isunknown(A_SIG) || \
+                $isunknown(B_SIG) || \
+                ((A_SIG) !== (B_SIG))) begin \
+                failures++; \
+                $error("Mismatch: %s vs %s cycle=%0d A=%h B=%h", \
+                    `"A_SIG`", `"B_SIG`", cycles, A_SIG, B_SIG); \
+            end \
+        end
+
+    task automatic compare_outputs;
+
+
+        `CMP(a_halted, b_halted)
+        `CMP(a_fault_halted, b_fault_halted)
+        `CMP(a_current_pc, b_current_pc)
+        `CMP(a_active_power_mode, b_active_power_mode)
+        `CMP(a_retire_valid, b_retire_valid)
+        `CMP(a_cycle_count, b_cycle_count)
+        `CMP(a_instruction_count, b_instruction_count)
+        `CMP(a_stall_count, b_stall_count)
+        `CMP(a_redirect_count, b_redirect_count)
+        `CMP(a_possible_bank_edges, b_possible_bank_edges)
+        `CMP(a_actual_bank_edges, b_actual_bank_edges)
+        `CMP(a_suppressed_bank_edges, b_suppressed_bank_edges)
+        `CMP(a_possible_bit_edges, b_possible_bit_edges)
+        `CMP(a_actual_bit_edges, b_actual_bit_edges)
+        `CMP(a_suppressed_bit_edges, b_suppressed_bit_edges)
+
+        if (a_retire_valid && b_retire_valid) begin
+
+            `CMP(a_retire_order, b_retire_order)
+            `CMP(a_retire_pc, b_retire_pc)
+            `CMP(a_retire_instr, b_retire_instr)
+            `CMP(a_retire_next_pc, b_retire_next_pc)
+            `CMP(a_retire_reg_write, b_retire_reg_write)
+            `CMP(a_retire_rd, b_retire_rd)
+            `CMP(a_retire_rd_data, b_retire_rd_data)
+            `CMP(a_retire_mem_read, b_retire_mem_read)
+            `CMP(a_retire_mem_write, b_retire_mem_write)
+            `CMP(a_retire_mem_addr, b_retire_mem_addr)
+            `CMP(a_retire_mem_wdata, b_retire_mem_wdata)
+            `CMP(a_retire_mem_rdata, b_retire_mem_rdata)
+            `CMP(a_retire_mem_rmask, b_retire_mem_rmask)
+            `CMP(a_retire_mem_wmask, b_retire_mem_wmask)
+
+        end
+
+    endtask
+
+    // Compare the original and external memory interfaces.
+
+    task automatic compare_memory;
+
+        `CMP(A.u_core.if_pc, B.imem_addr)
+
+        `CMP(A.u_core.if_instruction,
+             B.imem_instruction)
+
+        `CMP(A.u_core.if_addr_error,
+             B.imem_addr_error)
+
+        `CMP(A.u_core.u_dmem.mem_read,
+             B.dmem_read)
+
+        `CMP(A.u_core.u_dmem.mem_write,
+             B.dmem_write)
+
+        `CMP(A.u_core.u_dmem.write_commit,
+             B.dmem_write_commit)
+
+        `CMP(A.u_core.u_dmem.addr_error,
+             B.dmem_addr_error)
+
+        `CMP(A.u_core.u_dmem.read_data,
+             B.dmem_read_data)
+
+        if (B.dmem_read || B.dmem_write) begin
+
+            `CMP(A.u_core.u_dmem.addr,
+                 B.dmem_addr)
+
+            `CMP(A.u_core.u_dmem.mem_size,
+                 B.dmem_size)
+
+            `CMP(A.u_core.u_dmem.load_unsigned,
+                 B.dmem_load_unsigned)
+
+        end
+
+        if (B.dmem_write) begin
+
+            `CMP(A.u_core.u_dmem.write_data,
+                 B.dmem_write_data)
+
+        end
+
+    endtask
+
+    // Compare all data memory bytes.
+
+    task automatic compare_final_memory;
+
+        for (int i = 0; i < 4096; i++) begin
+
+            `CMP(A.u_core.u_dmem.mem[i],
+                 B.u_dmem.mem[i])
+
+        end
+
+    endtask
+
+    // Sample retirement before the active clock edge
+    // updates architectural state.
+
+    always @(posedge clk) begin
+
+        if (rst_n) begin
+
+            cycles++;
+
+            compare_outputs();
+            compare_memory();
+
+            if (a_retire_valid && b_retire_valid) begin
+
+                retired++;
+
+                if (a_retire_reg_write &&
+                    a_retire_rd == 5'd31 &&
+                    a_retire_rd_data == 32'd1)
+
+                    completed = 1'b1;
+
+            end
+
+            if (failures != 0)
+                $fatal(1, "EQUIVALENCE MISMATCH");
+
+        end
+
+    end
+
+    initial begin
+
+        if (PROGRAM_FILE == "")
+            $fatal(1, "PROGRAM_FILE not specified");
+
+        if (MODE < 0 || MODE > 4)
+            $fatal(1, "Invalid MODE");
+
+        $display("========================================");
+        $display("EXTERNAL MEMORY EQUIVALENCE TEST");
+        $display("MODE: D%0d", MODE);
+        $display("PROGRAM: %s", PROGRAM_FILE);
+        $display("========================================");
+
+        // Reset
+
+        #1;
+        rst_n = 1'b0;
+
+        repeat (5) @(negedge clk);
+
+        #1;
+        rst_n = 1'b1;
+
+        // Initial halt
+
+        halt_req = 1'b1;
+
+        repeat (5) @(negedge clk);
+
+        #1;
+        halt_req = 1'b0;
+
+        // Normal execution
+
+        repeat (20) @(negedge clk);
+
+        #1;
+        halt_req = 1'b1;
+
+        // Halt
+
+        repeat (10) @(negedge clk);
+
+        #1;
+        test_en = 1'b1;
+
+        // Test clock bypass
+
+        repeat (8) @(negedge clk);
+
+        #1;
+        test_en = 1'b0;
+
+        repeat (5) @(negedge clk);
+
+        #1;
+        halt_req = 1'b0;
+
+        // Continue until completion marker.
+
+        while (!completed &&
+               cycles < MAX_CYCLES &&
+               !a_fault_halted &&
+               !b_fault_halted) begin
+
+            @(negedge clk);
+            #1;
+
+        end
+
+        if (!completed)
+            $fatal(1, "Program did not complete");
+
+        halt_req = 1'b1;
+
+        repeat (5) @(negedge clk);
+
+        #1;
+
+        compare_final_memory();
+
+        if (a_fault_halted || b_fault_halted)
+            $fatal(1, "Unexpected processor fault");
+
+        $display("========================================");
+        $display("MODE: D%0d", MODE);
+        $display("CYCLES: %0d", cycles);
+        $display("RETIREMENTS: %0d", retired);
+        $display("TOTAL CHECKS: %0d", checks);
+        $display("FAILED CHECKS: %0d", failures);
+        $display("========================================");
+
+        if (failures != 0)
+            $fatal(1, "EQUIVALENCE FAILED");
+
+        $display("EXTERNAL MEMORY EQUIVALENCE PASSED");
+
+        $finish;
+
+    end
+
+    initial begin
+
+        #100000;
+
+        $fatal(1, "Simulation watchdog timeout");
+
+    end
+
+    `undef CMP
+
+endmodule
+===== EXTERNAL MEMORY WRAPPER =====
+`timescale 1ns/1ps
+
+module riscv_processor_external_mem_top #(
+
+    parameter logic [31:0] RESET_PC = 32'h00000000,
+
+    parameter int IMEM_DEPTH = 1024,
+
+    parameter int DMEM_BYTES = 4096,
+
+    parameter string INIT_FILE = "",
+
+    parameter logic [2:0] POWER_MODE = 3'd4,
+
+    parameter bit ENABLE_POWER_COUNTERS = 1'b1
+
+)(
+
+    // Processor control.
+
+    input logic clk,
+    input logic rst_n,
+    input logic halt_req,
+    input logic test_en,
+
+    // Processor status.
+
+    output wire halted,
+    output wire fault_halted,
+
+    output wire [31:0] current_pc,
+
+    output wire [2:0] active_power_mode,
+
+    // Architectural retirement interface.
+
+    output wire retire_valid,
+
+    output wire [63:0] retire_order,
+
+    output wire [31:0] retire_pc,
+    output wire [31:0] retire_instr,
+    output wire [31:0] retire_next_pc,
+
+    output wire retire_reg_write,
+
+    output wire [4:0] retire_rd,
+
+    output wire [31:0] retire_rd_data,
+
+    output wire retire_mem_read,
+    output wire retire_mem_write,
+
+    output wire [31:0] retire_mem_addr,
+    output wire [31:0] retire_mem_wdata,
+    output wire [31:0] retire_mem_rdata,
+
+    output wire [3:0] retire_mem_rmask,
+    output wire [3:0] retire_mem_wmask,
+
+    // Performance counters.
+
+    output wire [63:0] cycle_count,
+    output wire [63:0] instruction_count,
+    output wire [63:0] stall_count,
+    output wire [63:0] redirect_count,
+
+    // Clock-gating bank counters.
+
+    output wire [63:0] possible_bank_edges,
+    output wire [63:0] actual_bank_edges,
+    output wire [63:0] suppressed_bank_edges,
+
+    // Weighted clock-gating bit counters.
+
+    output wire [63:0] possible_bit_edges,
+    output wire [63:0] actual_bit_edges,
+    output wire [63:0] suppressed_bit_edges
+
+);
+
+    assign active_power_mode = POWER_MODE;
+
+    // Instruction memory interface
+    wire [31:0] imem_addr;
+    wire [31:0] imem_instruction;
+    wire imem_addr_error;
+
+    // Data memory interface
+    wire dmem_read;
+    wire dmem_write;
+    wire dmem_write_commit;
+
+    wire [31:0] dmem_addr;
+    wire [31:0] dmem_write_data;
+
+    wire [1:0] dmem_size;
+    wire dmem_load_unsigned;
+
+    wire [31:0] dmem_read_data;
+    wire dmem_addr_error;
+
+
+    // Processor configuration validation.
+
+    // synthesis translate_off
+
+    initial begin
+
+        if (POWER_MODE > 3'd4)
+            $fatal(1, "Invalid POWER_MODE");
+
+        if (IMEM_DEPTH <= 0)
+            $fatal(1, "Invalid IMEM_DEPTH");
+
+        if (DMEM_BYTES < 4 ||
+            (DMEM_BYTES % 4) != 0)
+            $fatal(1, "Invalid DMEM_BYTES");
+
+        if (RESET_PC[1:0] != 2'b00)
+            $fatal(1, "Unaligned RESET_PC");
+
+    end
+
+    // synthesis translate_on
+
+    // Integrated low-power processor.
+
+    riscv_core_external_mem #(
+
+        .RESET_PC(RESET_PC),
+
+
+
+
+
+
+
+        .POWER_MODE(POWER_MODE),
+
+        .ENABLE_POWER_COUNTERS(
+            ENABLE_POWER_COUNTERS
+        )
+
+    ) u_core (
+
+        .clk(clk),
+        .rst_n(rst_n),
+        .halt_req(halt_req),
+        .test_en(test_en),
+
+        .imem_addr(imem_addr),
+        .imem_instruction(imem_instruction),
+        .imem_addr_error(imem_addr_error),
+
+        .dmem_read(dmem_read),
+        .dmem_write(dmem_write),
+        .dmem_write_commit(dmem_write_commit),
+
+        .dmem_addr(dmem_addr),
+        .dmem_write_data(dmem_write_data),
+
+        .dmem_size(dmem_size),
+        .dmem_load_unsigned(dmem_load_unsigned),
+
+        .dmem_read_data(dmem_read_data),
+        .dmem_addr_error(dmem_addr_error),
+
+
+        .halted(halted),
+        .fault_halted(fault_halted),
+
+        .current_pc(current_pc),
+
+        .retire_valid(retire_valid),
+
+        .retire_order(retire_order),
+
+        .retire_pc(retire_pc),
+        .retire_instr(retire_instr),
+        .retire_next_pc(retire_next_pc),
+
+        .retire_reg_write(retire_reg_write),
+
+        .retire_rd(retire_rd),
+
+        .retire_rd_data(retire_rd_data),
+
+        .retire_mem_read(retire_mem_read),
+        .retire_mem_write(retire_mem_write),
+
+        .retire_mem_addr(retire_mem_addr),
+        .retire_mem_wdata(retire_mem_wdata),
+        .retire_mem_rdata(retire_mem_rdata),
+
+        .retire_mem_rmask(retire_mem_rmask),
+        .retire_mem_wmask(retire_mem_wmask),
+
+        .cycle_count(cycle_count),
+        .instruction_count(instruction_count),
+        .stall_count(stall_count),
+        .redirect_count(redirect_count),
+
+        .possible_bank_edges(
+            possible_bank_edges
+        ),
+
+        .actual_bank_edges(
+            actual_bank_edges
+        ),
+
+        .suppressed_bank_edges(
+            suppressed_bank_edges
+        ),
+
+        .possible_bit_edges(
+            possible_bit_edges
+        ),
+
+        .actual_bit_edges(
+            actual_bit_edges
+        ),
+
+        .suppressed_bit_edges(
+            suppressed_bit_edges
+        )
+
+    );
+
+
+    // =====================================
+    // External instruction memory
+    // =====================================
+
+    instruction_memory #(
+
+        .MEM_DEPTH(IMEM_DEPTH),
+        .BASE_ADDR(RESET_PC),
+        .INIT_FILE(INIT_FILE)
+
+    ) u_imem (
+
+        .addr(imem_addr),
+        .instruction(imem_instruction),
+        .addr_error(imem_addr_error)
+
+    );
+
+    // =====================================
+    // External data memory
+    // =====================================
+
+    data_memory #(
+
+        .MEM_BYTES(DMEM_BYTES),
+        .BASE_ADDR(32'h00000000)
+
+    ) u_dmem (
+
+        .clk(clk),
+        .rst_n(rst_n),
+
+        .mem_read(dmem_read),
+        .mem_write(dmem_write),
+
+        .write_commit(dmem_write_commit),
+
+        .addr(dmem_addr),
+        .write_data(dmem_write_data),
+
+        .mem_size(dmem_size),
+        .load_unsigned(dmem_load_unsigned),
+
+        .read_data(dmem_read_data),
+        .addr_error(dmem_addr_error)
+
+    );
+
+endmodule
+
+===== SIMULATION FILELIST =====
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/common/riscv_pkg.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/alu.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/control/alu_control.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/control/control_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/register_file.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/immediate_generator.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/program_counter.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/instruction_memory.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/data_memory.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/branch_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/datapath/writeback_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/pipeline/if_id_reg.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/pipeline/id_ex_reg.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/control/forwarding_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/control/hazard_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/icg_cell.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/resource_decoder.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/resource_liveness_controller.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/data_change_detector.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/pipeline/id_ex_partitioned.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/adaptive_pmu.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/clock_gating_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/low_power/operand_isolation_unit.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/common/retirement_interface.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/riscv_core_baseline.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/riscv_core_low_power.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/rtl/riscv_processor_top.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/processor/rtl/core_only/riscv_core_external_mem.sv
+/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/processor/test/riscv_processor_external_mem_top.sv

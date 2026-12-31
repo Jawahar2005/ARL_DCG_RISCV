@@ -1,0 +1,305 @@
+========================================
+D0 VECTORLESS POWER
+========================================
+Loading db file '/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db'
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: Design has unannotated primary inputs. (PWR-414)
+Warning: Design has unannotated sequential cell outputs. (PWR-415)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : riscv_core_external_mem_POWER_MODE0_ENABLE_POWER_COUNTERS0
+Version: X-2025.06
+Date   : Thu Dec 31 11:18:14 2026
+****************************************
+
+
+Library(s) Used:
+
+    slow (File: /home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db)
+
+
+Operating Conditions: slow   Library: slow
+Wire Load Model Mode: top
+
+
+Global Operating Voltage = 1.08 
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+Attributes
+----------
+i - Including register clock pin internal power
+
+
+  Cell Internal Power  =   1.5829 mW   (98%)
+  Net Switching Power  =  34.4986 uW    (2%)
+                         ---------
+Total Dynamic Power    =   1.6174 mW  (100%)
+
+Cell Leakage Power     =   1.9130 uW
+
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      1.5152            0.0000            0.0000            1.5152  (  93.57%)  i
+register       1.5917e-02        1.1633e-03          711.5552        1.7791e-02  (   1.10%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational  5.1747e-02        3.3335e-02        1.2013e+03        8.6284e-02  (   5.33%)
+--------------------------------------------------------------------------------------------------
+Total              1.5829 mW     3.4499e-02 mW     1.9129e+03 nW         1.6193 mW
+1
+========================================
+D1 VECTORLESS POWER
+========================================
+Loading db file '/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db'
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: Design has unannotated primary inputs. (PWR-414)
+Warning: Design has unannotated sequential cell outputs. (PWR-415)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : riscv_core_external_mem_POWER_MODE1_ENABLE_POWER_COUNTERS0
+Version: X-2025.06
+Date   : Thu Dec 31 11:27:11 2026
+****************************************
+
+
+Library(s) Used:
+
+    slow (File: /home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db)
+
+
+Operating Conditions: slow   Library: slow
+Wire Load Model Mode: top
+
+
+Global Operating Voltage = 1.08 
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+Attributes
+----------
+i - Including register clock pin internal power
+
+
+  Cell Internal Power  =   1.5371 mW   (98%)
+  Net Switching Power  =  38.4731 uW    (2%)
+                         ---------
+Total Dynamic Power    =   1.5756 mW  (100%)
+
+Cell Leakage Power     =   1.9147 uW
+
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      1.4693        4.0197e-03            0.5372            1.4734  (  93.40%)  i
+register       1.6159e-02        1.1756e-03          712.3725        1.8046e-02  (   1.14%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational  5.1643e-02        3.3278e-02        1.2016e+03        8.6122e-02  (   5.46%)
+--------------------------------------------------------------------------------------------------
+Total              1.5371 mW     3.8473e-02 mW     1.9145e+03 nW         1.5775 mW
+1
+========================================
+D2 VECTORLESS POWER
+========================================
+Loading db file '/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db'
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: Design has unannotated primary inputs. (PWR-414)
+Warning: Design has unannotated sequential cell outputs. (PWR-415)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : riscv_core_external_mem_POWER_MODE2_ENABLE_POWER_COUNTERS0
+Version: X-2025.06
+Date   : Thu Dec 31 11:27:33 2026
+****************************************
+
+
+Library(s) Used:
+
+    slow (File: /home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db)
+
+
+Operating Conditions: slow   Library: slow
+Wire Load Model Mode: top
+
+
+Global Operating Voltage = 1.08 
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+Attributes
+----------
+i - Including register clock pin internal power
+
+
+  Cell Internal Power  =   1.5371 mW   (98%)
+  Net Switching Power  =  38.4420 uW    (2%)
+                         ---------
+Total Dynamic Power    =   1.5755 mW  (100%)
+
+Cell Leakage Power     =   1.9147 uW
+
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      1.4693        4.0173e-03            0.5372            1.4733  (  93.40%)  i
+register       1.6162e-02        1.1755e-03          712.3725        1.8049e-02  (   1.14%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational  5.1594e-02        3.3249e-02        1.2016e+03        8.6045e-02  (   5.45%)
+--------------------------------------------------------------------------------------------------
+Total              1.5371 mW     3.8442e-02 mW     1.9145e+03 nW         1.5774 mW
+1
+========================================
+D3 VECTORLESS POWER
+========================================
+Loading db file '/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db'
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: Design has unannotated primary inputs. (PWR-414)
+Warning: Design has unannotated sequential cell outputs. (PWR-415)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : riscv_core_external_mem_POWER_MODE3_ENABLE_POWER_COUNTERS0
+Version: X-2025.06
+Date   : Thu Dec 31 11:27:56 2026
+****************************************
+
+
+Library(s) Used:
+
+    slow (File: /home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db)
+
+
+Operating Conditions: slow   Library: slow
+Wire Load Model Mode: top
+
+
+Global Operating Voltage = 1.08 
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+Attributes
+----------
+i - Including register clock pin internal power
+
+
+  Cell Internal Power  =   1.5366 mW   (98%)
+  Net Switching Power  =  38.1420 uW    (2%)
+                         ---------
+Total Dynamic Power    =   1.5747 mW  (100%)
+
+Cell Leakage Power     =   1.9247 uW
+
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      1.4693        4.0169e-03            0.5372            1.4733  (  93.44%)  i
+register       1.6157e-02        1.1746e-03          712.3725        1.8044e-02  (   1.14%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational  5.1149e-02        3.2951e-02        1.2117e+03        8.5311e-02  (   5.41%)
+--------------------------------------------------------------------------------------------------
+Total              1.5366 mW     3.8142e-02 mW     1.9246e+03 nW         1.5767 mW
+1
+========================================
+D4 VECTORLESS POWER
+========================================
+Loading db file '/home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db'
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: Design has unannotated primary inputs. (PWR-414)
+Warning: Design has unannotated sequential cell outputs. (PWR-415)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : riscv_core_external_mem_POWER_MODE4_ENABLE_POWER_COUNTERS0
+Version: X-2025.06
+Date   : Thu Dec 31 11:28:19 2026
+****************************************
+
+
+Library(s) Used:
+
+    slow (File: /home2/CIT_CHENNAI/JawaharS/ARL_DCG_RISCV/synthesis/libraries/gsclib045_slow.db)
+
+
+Operating Conditions: slow   Library: slow
+Wire Load Model Mode: top
+
+
+Global Operating Voltage = 1.08 
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000pf
+    Time Units = 1ns
+    Dynamic Power Units = 1mW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+Attributes
+----------
+i - Including register clock pin internal power
+
+
+  Cell Internal Power  =   1.5364 mW   (98%)
+  Net Switching Power  =  38.0371 uW    (2%)
+                         ---------
+Total Dynamic Power    =   1.5744 mW  (100%)
+
+Cell Leakage Power     =   1.8896 uW
+
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      1.4693        4.0169e-03            0.5372            1.4733  (  93.46%)  i
+register       1.6157e-02        1.1791e-03          712.3725        1.8048e-02  (   1.14%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational  5.0956e-02        3.2841e-02        1.1766e+03        8.4973e-02  (   5.39%)
+--------------------------------------------------------------------------------------------------
+Total              1.5364 mW     3.8037e-02 mW     1.8895e+03 nW         1.5763 mW
+1
